@@ -137,6 +137,22 @@ describe('Private Unix-Socket-Grenze zum optionalen Raspberry-Pi-Dienst', () => 
       status: 503,
     });
   });
+  it('verwirft vorzeitig abgebrochene Antworten und kann danach wieder verbinden', async () => {
+    let truncated = true;
+    const service = await fixture((_request, response) => {
+      if (truncated) {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.write('{"password":');
+        setImmediate(() => response.destroy());
+      } else reply(response, credentials);
+    });
+    await expect(service.getCredentials()).rejects.toMatchObject({
+      code: 'HOST_AGENT_UNAVAILABLE',
+      status: 503,
+    });
+    truncated = false;
+    expect(await service.getCredentials()).toEqual(credentials);
+  });
   it('veröffentlicht keine beliebigen Fehlertexte eines fehlerhaften Hostdienstes', async () => {
     const service = await fixture((_request, response) =>
       reply(

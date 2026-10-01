@@ -37,6 +37,14 @@ export class HostAgentService {
       );
     }
     return new Promise((resolve, reject) => {
+      const unavailable = () =>
+        reject(
+          new DomainError(
+            'HOST_AGENT_UNAVAILABLE',
+            'Der Raspberry-Pi-Dienst ist nicht erreichbar.',
+            503,
+          ),
+        );
       const body = input === undefined ? null : JSON.stringify(input);
       const req = request(
         {
@@ -54,8 +62,13 @@ export class HostAgentService {
           let length = 0;
           response.on('data', (chunk: Buffer) => {
             length += chunk.length;
-            if (length > 8192) req.destroy(new Error('Host response too large'));
-            else chunks.push(chunk);
+            if (length > 8192) {
+              unavailable();
+              // Reject explicitly before closing: passing an Error to destroy can
+              // emit it on an already completed request's detached socket.
+              response.destroy();
+              req.destroy();
+            } else chunks.push(chunk);
           });
           response.on('end', () => {
             try {
@@ -79,29 +92,14 @@ export class HostAgentService {
               );
             }
           });
-          response.on('error', () =>
-            reject(
-              new DomainError(
-                'HOST_AGENT_UNAVAILABLE',
-                'Der Raspberry-Pi-Dienst ist nicht erreichbar.',
-                503,
-              ),
-            ),
-          );
+          response.on('error', unavailable);
         },
       );
-      req.setTimeout(body === null ? 10000 : 40000, () =>
-        req.destroy(new Error('Host request timed out')),
-      );
-      req.on('error', () =>
-        reject(
-          new DomainError(
-            'HOST_AGENT_UNAVAILABLE',
-            'Der Raspberry-Pi-Dienst ist nicht erreichbar.',
-            503,
-          ),
-        ),
-      );
+      req.setTimeout(body === null ? 10000 : 40000, () => {
+        unavailable();
+        req.destroy();
+      });
+      req.on('error', unavailable);
       if (body !== null) req.write(body);
       req.end();
     });
