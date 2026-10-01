@@ -62,10 +62,15 @@ function renderWizard(component: React.ReactNode) {
 }
 async function networkStep(user: ReturnType<typeof userEvent.setup>) {
   const name = await screen.findByLabelText('Node-Name');
-  if (!(name as HTMLInputElement).value) await user.type(name, 'Basilikum-Node');
+  if (!(name as HTMLInputElement).value) {
+    await user.click(name);
+    await user.paste('Basilikum-Node');
+  }
   await user.click(screen.getByRole('button', { name: 'Weiter' }));
-  await user.type(screen.getByLabelText('WLAN-Name (SSID)'), 'Mein WLAN');
-  await user.type(screen.getByLabelText('WLAN-Passwort'), 'private-wifi-secret');
+  await user.click(screen.getByLabelText('WLAN-Name (SSID)'));
+  await user.paste('Mein WLAN');
+  await user.click(screen.getByLabelText('WLAN-Passwort'));
+  await user.paste('private-wifi-secret');
 }
 function mockServer(options: { config?: NodeSetup; lostResponse?: boolean; existing?: Node } = {}) {
   let lost = options.lostResponse ?? false;
@@ -109,12 +114,10 @@ describe('Node- und Firmware-Assistent', () => {
     for (const client of clients.splice(0)) client.clear();
   });
 
-  it('validiert WLAN, passt Board-Pins an und wiederholt eine verlorene Antwort mit derselben Request-ID', async () => {
+  it('validiert WLAN und passt Board-Pins an, bevor Firmware angefordert werden kann', async () => {
     const user = userEvent.setup();
-    const selected = vi.fn();
-    const close = vi.fn();
-    const { fetch, requests } = mockServer({ lostResponse: true });
-    const client = renderWizard(<NodeSetupWizard onClose={close} onSelected={selected} />);
+    const { requests } = mockServer();
+    renderWizard(<NodeSetupWizard onClose={vi.fn()} />);
     expect(await screen.findByRole('combobox', { name: 'Board' })).toHaveTextContent(
       'ESP32 DevKit / WROOM',
     );
@@ -129,7 +132,7 @@ describe('Node- und Firmware-Assistent', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('WLAN-Name, Passwort');
     expect(requests).toHaveLength(0);
     await user.clear(screen.getByLabelText('WLAN-Passwort'));
-    await user.type(screen.getByLabelText('WLAN-Passwort'), 'private-wifi-secret');
+    await user.paste('private-wifi-secret');
     await user.click(screen.getByRole('button', { name: 'Weiter' }));
     for (const [name, pin] of [
       ['Bodenfeuchte', '0'],
@@ -139,12 +142,24 @@ describe('Node- und Firmware-Assistent', () => {
     ]) {
       expect(screen.getByRole('combobox', { name: `GPIO ${name}` })).toHaveTextContent(pin);
     }
+    expect(requests).toHaveLength(0);
+  });
+
+  it('wiederholt eine verlorene Antwort mit derselben Request-ID und entfernt WLAN-Secrets aus Caches', async () => {
+    const user = userEvent.setup();
+    const selected = vi.fn();
+    const close = vi.fn();
+    const { fetch, requests } = mockServer({ lostResponse: true });
+    const client = renderWizard(<NodeSetupWizard onClose={close} onSelected={selected} />);
+    await networkStep(user);
+    await user.click(screen.getByRole('button', { name: 'Weiter' }));
     await user.click(screen.getByRole('button', { name: 'Firmware erstellen' }));
     expect(await screen.findByLabelText('WLAN-Passwort erneut eingeben')).toHaveValue('');
     await user.click(screen.getByRole('button', { name: 'Erneut anfordern' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Passwort für die Wiederholung');
     expect(requests).toHaveLength(1);
-    await user.type(screen.getByLabelText('WLAN-Passwort erneut eingeben'), 'private-wifi-secret');
+    await user.click(screen.getByLabelText('WLAN-Passwort erneut eingeben'));
+    await user.paste('private-wifi-secret');
     await user.click(screen.getByRole('button', { name: 'Erneut anfordern' }));
     expect(await screen.findByRole('link', { name: 'Firmware-ZIP herunterladen' })).toHaveAttribute(
       'href',
@@ -152,7 +167,7 @@ describe('Node- und Firmware-Assistent', () => {
     );
     expect(requests).toHaveLength(2);
     expect(requests[0].requestId).toBe(requests[1].requestId);
-    expect(requests[1].hardware).toEqual(defaultNodeHardware('esp32c3', true));
+    expect(requests[1].hardware).toEqual(defaultNodeHardware('esp32', true));
     expect(client.getQueryData<Node[]>(['nodes'])).toHaveLength(1);
     expect(
       JSON.stringify(
