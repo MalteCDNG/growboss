@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { HostAgentService } from '../src/modules/provisioning/host-agent.service';
 
 const token = 'a'.repeat(64);
@@ -31,7 +32,8 @@ afterEach(async () => {
 });
 async function paths() {
   // Keep Unix socket names below macOS's sockaddr_un path limit.
-  directory = await mkdtemp('/private/tmp/gb-host-');
+  const temporaryRoot = process.platform === 'darwin' ? '/private/tmp' : tmpdir();
+  directory = await mkdtemp(join(temporaryRoot, 'gb-host-'));
   vi.stubEnv('HOST_AGENT_SOCKET', join(directory, 'agent.sock'));
   vi.stubEnv('HOST_AGENT_TOKEN_FILE', join(directory, 'token'));
 }
