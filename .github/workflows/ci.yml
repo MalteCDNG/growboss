@@ -53,6 +53,13 @@ jobs:
     needs: checks
     timeout-minutes: 45
     steps:
+      - name: Free hosted runner space for ESP-IDF and Docker builds
+        run: |
+          # This job uses a disposable GitHub-hosted Ubuntu runner. These
+          # unrelated preinstalled SDKs are not needed by Growboss.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          df -h /
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
