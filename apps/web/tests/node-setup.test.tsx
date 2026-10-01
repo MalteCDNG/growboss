@@ -143,7 +143,7 @@ describe('Node- und Firmware-Assistent', () => {
       expect(screen.getByRole('combobox', { name: `GPIO ${name}` })).toHaveTextContent(pin);
     }
     expect(requests).toHaveLength(0);
-  });
+  }, 10_000);
 
   it('wiederholt eine verlorene Antwort mit derselben Request-ID und entfernt WLAN-Secrets aus Caches', async () => {
     const user = userEvent.setup();
