@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { collectContainers, createMonitorServer } from './server.mjs';
 
@@ -25,7 +26,8 @@ const details = {
 };
 
 async function fixture(handler, check) {
-  const directory = await mkdtemp('/private/tmp/gb-monitor-');
+  const temporaryRoot = process.platform === 'darwin' ? '/private/tmp' : tmpdir();
+  const directory = await mkdtemp(join(temporaryRoot, 'gb-monitor-'));
   const socketPath = join(directory, 'docker.sock');
   const calls = [];
   const docker = createServer((req, res) => {
@@ -150,6 +152,26 @@ test('Docker connection with no response expires rather than blocking monitoring
       const started = Date.now();
       await assert.rejects(() => collectContainers(options), /deadline/);
       assert.ok(Date.now() - started < 4000);
+    },
+  );
+});
+
+test('oversized Docker responses are rejected and subsequent requests recover', async () => {
+  let oversized = true;
+  await fixture(
+    (req, res) =>
+      reply(
+        res,
+        oversized
+          ? { private: 'x'.repeat(2 * 1024 * 1024) }
+          : req.url.startsWith('/containers/json?')
+            ? [listed]
+            : details,
+      ),
+    async (options) => {
+      await assert.rejects(() => collectContainers(options), /response too large/);
+      oversized = false;
+      assert.equal((await collectContainers(options)).available, true);
     },
   );
 });
