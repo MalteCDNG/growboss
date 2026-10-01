@@ -128,7 +128,7 @@ pnpm --filter @growboss/web exec playwright install chromium
 pnpm test:e2e
 ```
 
-Die genaue Integrationstest-Konfiguration und der verifizierte Stand stehen in [validation.md](docs/validation.md). GitHub Actions führt Qualitätstests und einen separaten Compose-/Browser-Test durch. `make dev`, `up`, `down`, `logs`, `test`, `lint`, `migrate` und `seed` bilden die gebräuchlichen Schritte ab.
+Die genaue Integrationstest-Konfiguration und der verifizierte Stand stehen in [validation.md](docs/validation.md). GitHub Actions führt einen einzelnen Job mit Lint, Typecheck, Tests und Produktionsbuilds aus. Echte Compose-, Firmware-, Browser- und Monitoring-Integrationstests lassen sich bei Bedarf separat ausführen. Automatische Dependabot-Update-Branches sind deaktiviert. `make dev`, `up`, `down`, `logs`, `test`, `lint`, `migrate` und `seed` bilden die gebräuchlichen Schritte ab.
 
 ## MQTT und Sicherheit
 

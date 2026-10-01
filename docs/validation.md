@@ -2,7 +2,14 @@
 
 Die Implementierung wurde lokal auf macOS ARM64 mit Node.js 24.19.0, pnpm 11.19.0 und Docker Desktop getestet. Die Container laufen nativ als `linux/arm64`. Docker Compose startet acht Hauptdienste einschließlich Firmwarebuilder und Container-Monitor sowie den optionalen Simulator. Die folgenden Abschnitte enthalten auch die früheren Prüfstände der einzelnen Erweiterungen.
 
-## Aktuell: Profil-Löschung
+## Aktuell: GitHub-CI
+
+- Die CI besteht aus einem einzigen `checks`-Job mit Lint, Typecheck, Unit-/isolierten Integrationstests, Installer-/Monitor-/Python-/C-Prüfungen und Produktionsbuilds. Der aufwendige Compose-/ESP-IDF-Stack-Job wurde entfernt; externe Integrationstests bleiben separat ausführbar. Frühere CI-Beschreibungen weiter unten dokumentieren den damaligen Stand.
+- GitHub hat den vollständigen `checks`-Job erfolgreich ausgeführt. Die API besteht mit 102 Tests, das Web mit 41 Tests; Contracts (20) und Simulator (12) sowie Config (3) bestehen ebenfalls. Installer (5), Monitor (6), Firmwarebuilder (10), Pi-Dienst (8) und native C-Sicherheitsprüfungen bestehen auf Linux.
+- Linux-kompatible temporäre Verzeichnisse für Unix-Socket-Tests; Hostdienst-Antworten über 8 KiB und Zeitüberschreitungen werden ohne unbehandelte Socket-Exception abgewiesen. Abgebrochene Antworten und anschließende Wiederverbindung sind geprüft. Node-Assistent-Prüfungen wurden aufgeteilt; der mehrstufige Validierungstest hat ein gezieltes Zeitbudget von zehn Sekunden für langsamere CI-Runner.
+- Die Dependabot-Konfiguration ist entfernt; acht automatisch angelegte Update-PRs wurden geschlossen und ihre Branches entfernt. Auf GitHub bleibt `main`. Die aktualisierte lokale API ist gesund aktiviert.
+
+## Vorheriger Prüfstand: Profil-Löschung
 
 - Eigene Profile besitzen in den Einstellungen einen Papierkorb mit Bestätigung. Sie werden archiviert und verschwinden aus der Auswahl; Standardprofile und aktive Pflanzenzuordnungen bleiben geschützt. Reservierte Schlüssel und gespeicherte Daten bleiben erhalten. Profilzuordnung und Löschung verwenden denselben transaktionalen Lock.
 - 101 API-, 40 Web- und 20 Contract-Tests bestanden; TypeScript und globales ESLint grün. Neue Prüfungen decken Schutz, Archivierung, Wiederholung, Bestätigung/Abbrechen und API-Fehler ab. Zwei echte PostgreSQL-Tests in einem privaten Schema bestätigen dauerhafte Archivierung und Schutz gegen gleichzeitig angelegte Zuordnungen. Das private Schema wurde bereinigt.
