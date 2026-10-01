@@ -1,0 +1,204 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+enum NodeStatus {
+  ONLINE
+  OFFLINE
+  DEGRADED
+  UNKNOWN
+}
+enum DeviceCategory {
+  SENSOR
+  ACTUATOR
+}
+enum IrrigationSource {
+  MANUAL
+  AUTOMATION
+  SCHEDULE
+  API
+}
+enum IrrigationStatus {
+  PENDING
+  SENT
+  COMPLETED
+  FAILED
+  TIMED_OUT
+}
+enum FirmwareBuildStatus {
+  QUEUED
+  BUILDING
+  READY
+  FAILED
+}
+model Plant {
+  id String @id @default(uuid()) @db.Uuid
+  name String
+  species String
+  profileKey String
+  nodeId String? @unique @db.Uuid
+  node Node? @relation(fields: [nodeId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  archivedAt DateTime? @db.Timestamptz(3)
+  irrigationEvents IrrigationEvent[]
+  lightSchedule LightSchedule?
+  automationRules AutomationRule[]
+  auditEvents AuditEvent[]
+}
+model Node {
+  id String @id @default(uuid()) @db.Uuid
+  nodeKey String @unique
+  displayName String
+  firmwareVersion String?
+  lastSeenAt DateTime? @db.Timestamptz(3)
+  status NodeStatus @default(UNKNOWN)
+  capabilities String[] @default([])
+  board String?
+  hardware Json?
+  archivedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  plant Plant?
+  devices Device[]
+  readings SensorReading[]
+  irrigationEvents IrrigationEvent[]
+  lightState LightState?
+  auditEvents AuditEvent[]
+  firmwareBuilds FirmwareBuild[]
+  @@index([archivedAt, nodeKey])
+}
+model Device {
+  id String @id @default(uuid()) @db.Uuid
+  nodeId String @db.Uuid
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  deviceKey String
+  type String
+  category DeviceCategory
+  name String
+  enabled Boolean @default(true)
+  metadata Json @default("{}")
+  readings SensorReading[]
+  @@unique([nodeId, deviceKey])
+}
+model SensorReading {
+  id String @default(uuid()) @db.Uuid
+  timestamp DateTime @db.Timestamptz(3)
+  receivedAt DateTime @default(now()) @db.Timestamptz(3)
+  nodeId String @db.Uuid
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  deviceId String @db.Uuid
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  measurement String
+  value Float
+  unit String
+  @@id([id, timestamp])
+  @@unique([nodeId, deviceId, measurement, timestamp])
+  @@index([nodeId, measurement, timestamp(sort: Desc)])
+}
+model IrrigationEvent {
+  id String @id @default(uuid()) @db.Uuid
+  commandId String @unique @db.Uuid
+  plantId String @db.Uuid
+  plant Plant @relation(fields: [plantId], references: [id], onDelete: Restrict)
+  nodeId String @db.Uuid
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Restrict)
+  requestedMl Float
+  actualMl Float?
+  source IrrigationSource
+  status IrrigationStatus @default(PENDING)
+  startedAt DateTime @default(now()) @db.Timestamptz(3)
+  sentAt DateTime? @db.Timestamptz(3)
+  completedAt DateTime? @db.Timestamptz(3)
+  errorMessage String?
+  maxDurationSeconds Int
+  expiresAt DateTime @db.Timestamptz(3)
+  ruleId String? @db.Uuid
+  @@index([nodeId, startedAt(sort: Desc)])
+  @@index([plantId, startedAt(sort: Desc)])
+}
+model LightSchedule {
+  id String @id @default(uuid()) @db.Uuid
+  plantId String @unique @db.Uuid
+  plant Plant @relation(fields: [plantId], references: [id], onDelete: Cascade)
+  enabled Boolean @default(true)
+  startTime String
+  endTime String
+  brightnessPercent Int
+  timezone String
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+model LightState {
+  nodeId String @id @db.Uuid
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  on Boolean
+  brightnessPercent Int
+  commandId String? @db.Uuid
+  confirmedAt DateTime? @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+model AutomationRule {
+  id String @id @default(uuid()) @db.Uuid
+  plantId String @db.Uuid
+  plant Plant @relation(fields: [plantId], references: [id], onDelete: Cascade)
+  module String
+  name String
+  enabled Boolean @default(true)
+  condition Json
+  action Json
+  cooldownSeconds Int
+  lastTriggeredAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+model AuditEvent {
+  id String @id @default(uuid()) @db.Uuid
+  timestamp DateTime @default(now()) @db.Timestamptz(3)
+  module String
+  event String
+  plantId String? @db.Uuid
+  plant Plant? @relation(fields: [plantId], references: [id], onDelete: SetNull)
+  nodeId String? @db.Uuid
+  node Node? @relation(fields: [nodeId], references: [id], onDelete: SetNull)
+  commandId String? @db.Uuid
+  ruleId String? @db.Uuid
+  details Json @default("{}")
+  @@index([plantId, timestamp(sort: Desc)])
+}
+model User {
+  id String @id @default(uuid()) @db.Uuid
+  name String
+  role String @default("OPERATOR")
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+// A single completion marker per installation; seed data never resets it.
+model SetupState {
+  id String @id
+  completedAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+model FirmwareBuild {
+  id String @id @default(uuid()) @db.Uuid
+  requestId String @unique @db.Uuid
+  nodeId String @db.Uuid
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Restrict)
+  board String
+  requestKind String
+  status FirmwareBuildStatus @default(QUEUED)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  finishedAt DateTime? @db.Timestamptz(3)
+  errorMessage String?
+  @@index([nodeId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
+}
+
+model PlantProfile {
+  key String @id
+  definition Json
+  archivedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}

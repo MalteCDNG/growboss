@@ -1,0 +1,36 @@
+{
+  "name": "growboss",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.19.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "pnpm build:packages && node --env-file-if-exists=.env tools/run-pnpm.mjs --parallel --filter @growboss/api --filter @growboss/web dev",
+    "build:packages": "pnpm --filter @growboss/contracts build && pnpm --filter @growboss/config build",
+    "build": "pnpm build:packages && pnpm --filter @growboss/api build && pnpm --filter @growboss/web build && pnpm --filter @growboss/node-simulator build",
+    "lint": "eslint .",
+    "typecheck": "pnpm build:packages && pnpm -r typecheck",
+    "test": "pnpm build:packages && pnpm -r --if-present test",
+    "test:integration": "pnpm --filter @growboss/api test:integration",
+    "test:e2e": "pnpm --filter @growboss/web test:e2e",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:generate": "pnpm --filter @growboss/api db:generate",
+    "db:migrate": "node --env-file-if-exists=.env tools/run-pnpm.mjs --filter @growboss/api db:migrate",
+    "db:seed": "node --env-file-if-exists=.env tools/run-pnpm.mjs --filter @growboss/api db:seed",
+    "node-simulator": "pnpm --filter @growboss/node-simulator start",
+    "postinstall": "pnpm db:generate"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "@types/node": "^24.0.0",
+    "eslint": "^9.39.0",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.7.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.48.0",
+    "vitest": "^3.2.4"
+  }
+}

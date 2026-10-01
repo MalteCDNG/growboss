@@ -1,0 +1,256 @@
+name: growboss
+
+services:
+  growboss-db:
+    image: timescale/timescaledb:2.22.1-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: growboss
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: growboss
+      TIMESCALEDB_TELEMETRY: 'off'
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${DB_PORT:-5432}:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U growboss -d growboss']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [growboss]
+
+  growboss-mqtt:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/mosquitto.Dockerfile
+    restart: unless-stopped
+    environment:
+      MQTT_USERNAME: ${MQTT_USERNAME:-growboss-backend}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?Set MQTT_PASSWORD in .env}
+      MQTT_NODE_KEY: ${SIMULATOR_NODE_KEY:-GB-01}
+      MQTT_NODE_PASSWORD: ${MQTT_NODE_PASSWORD:?Set MQTT_NODE_PASSWORD in .env}
+      MQTT_MANAGED_CREDENTIALS_DIR: /mosquitto/managed-nodes
+    ports:
+      - '${MQTT_BIND_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${MQTT_PORT:-1883}:1883'
+    volumes:
+      - mosquitto-data:/mosquitto/data
+      - ./infrastructure/mosquitto/nodes:/mosquitto/nodes:ro
+      - node-credentials:/mosquitto/managed-nodes
+    tmpfs:
+      - /mosquitto/generated:size=1m,mode=0700
+    healthcheck:
+      test: [CMD, /usr/local/bin/broker-healthcheck]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [growboss]
+
+  growboss-api:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/api.Dockerfile
+    init: true
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      API_PORT: 3001
+      DATABASE_URL: postgresql://growboss:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@growboss-db:5432/growboss
+      MQTT_URL: mqtt://growboss-mqtt:1883
+      MQTT_USERNAME: ${MQTT_USERNAME:-growboss-backend}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?Set MQTT_PASSWORD in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      SEED_DATABASE: ${SEED_DATABASE:-true}
+      NODE_OFFLINE_SECONDS: ${NODE_OFFLINE_SECONDS:-45}
+      SENSOR_FRESHNESS_SECONDS: ${SENSOR_FRESHNESS_SECONDS:-60}
+      MAX_PUMP_DURATION_SECONDS: ${MAX_PUMP_DURATION_SECONDS:-45}
+      COMMAND_TIMEOUT_SECONDS: ${COMMAND_TIMEOUT_SECONDS:-65}
+      TANK_EMPTY_THRESHOLD_PERCENT: ${TANK_EMPTY_THRESHOLD_PERCENT:-5}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CONTAINER_MONITOR_URL: http://growboss-container-monitor:3013
+      NODE_CREDENTIALS_DIR: /var/lib/growboss/node-credentials
+      NODE_MQTT_HOST: ${NODE_MQTT_HOST:-}
+      NODE_MQTT_PORT: ${MQTT_PORT:-1883}
+      FIRMWARE_BUILDER_URL: http://growboss-firmware-builder:3012
+      FIRMWARE_BUILDER_TOKEN: ${FIRMWARE_BUILDER_TOKEN:?Run node tools/init-env.mjs to generate FIRMWARE_BUILDER_TOKEN}
+      HOST_AGENT_SOCKET: /run/growboss-host/agent.sock
+      HOST_AGENT_TOKEN_FILE: /run/growboss-host/token
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${API_PORT:-3001}:3001'
+    volumes:
+      - node-credentials:/var/lib/growboss/node-credentials
+      - ./.runtime/host-agent:/run/growboss-host:ro
+    depends_on:
+      growboss-db:
+        condition: service_healthy
+      growboss-mqtt:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      start_period: 40s
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [growboss]
+
+  growboss-container-monitor:
+    build:
+      context: .
+      dockerfile: tools/container-monitor/Dockerfile
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-growboss}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3013/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [growboss]
+
+  growboss-firmware-builder:
+    build:
+      context: .
+      dockerfile: tools/firmware-builder/Dockerfile
+    init: true
+    restart: unless-stopped
+    environment:
+      FIRMWARE_BUILDER_TOKEN: ${FIRMWARE_BUILDER_TOKEN:?Run node tools/init-env.mjs to generate FIRMWARE_BUILDER_TOKEN}
+      BUILDER_DATA: /data
+      BUILDER_PORT: 3012
+    volumes:
+      - firmware-data:/data
+    ports:
+      - '127.0.0.1:${FIRMWARE_BUILDER_PORT:-3012}:3012'
+    healthcheck:
+      test:
+        [
+          CMD,
+          python3,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3012/health', timeout=3)",
+        ]
+      start_period: 20s
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [growboss]
+
+  growboss-web:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/web.Dockerfile
+    init: true
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: 3000
+      API_URL: http://growboss-api:3001
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-3000}:3000'
+    depends_on:
+      growboss-api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      start_period: 20s
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [growboss]
+
+  growboss-prometheus:
+    image: prom/prometheus:v3.7.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090'
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:9090/-/healthy']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [growboss]
+
+  growboss-grafana:
+    image: grafana/grafana:12.2.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+    ports:
+      - '${BIND_ADDRESS:-127.0.0.1}:${GRAFANA_PORT:-3002}:3000'
+    volumes:
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:3000/api/health']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [growboss]
+
+  growboss-simulator:
+    profiles: [simulator]
+    build:
+      context: .
+      dockerfile: infrastructure/docker/simulator.Dockerfile
+    init: true
+    restart: unless-stopped
+    environment:
+      MQTT_URL: mqtt://growboss-mqtt:1883
+      MQTT_NODE_PASSWORD: ${MQTT_NODE_PASSWORD:?Set MQTT_NODE_PASSWORD in .env}
+      SIMULATOR_NODE_KEY: ${SIMULATOR_NODE_KEY:-GB-01}
+      SIMULATOR_INTERVAL_MS: ${SIMULATOR_INTERVAL_MS:-5000}
+      SIMULATOR_TANK_EMPTY: ${SIMULATOR_TANK_EMPTY:-false}
+    depends_on:
+      growboss-api:
+        condition: service_healthy
+    networks: [growboss]
+
+volumes:
+  postgres-data:
+  mosquitto-data:
+  prometheus-data:
+  grafana-data:
+  node-credentials:
+  firmware-data:
+
+networks:
+  growboss:
+    driver: bridge

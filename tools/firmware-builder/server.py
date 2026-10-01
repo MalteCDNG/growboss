@@ -1,0 +1,437 @@
+"""Private, single-worker ESP-IDF compiler. Never persist request secrets or build logs."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import json
+import math
+import os
+from pathlib import Path
+import queue
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import uuid
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+PIN_POLICY = {
+    "esp32": {"sensor": {32, 33, 34, 35, 36, 39}, "output": {4, 13, 14, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33}},
+    "esp32c3": {"sensor": {0, 1, 3, 4}, "output": {4, 5, 6, 7, 10}},
+    "esp32s3": {"sensor": {1, 2, 4, 5, 6, 7, 8, 9, 10}, "output": set(range(4, 19)) | {21, 38, 39, 40, 41, 42}},
+}
+MAX_REQUEST_BYTES = 16_384
+BUILD_FAILED = "Die Firmware konnte nicht kompiliert werden."
+BUILD_INTERRUPTED = "Der Build wurde durch einen Neustart unterbrochen."
+
+
+class ValidationError(ValueError):
+    pass
+
+
+class BuildPendingError(RuntimeError):
+    pass
+
+
+def require(condition: bool) -> None:
+    if not condition:
+        raise ValidationError("Ungültige Build-Konfiguration.")
+
+
+def object_fields(value, fields: set[str]) -> dict:
+    require(isinstance(value, dict) and set(value) == fields)
+    return value
+
+
+def text(value, minimum: int, maximum: int) -> str:
+    require(isinstance(value, str) and minimum <= len(value.encode("utf-8")) <= maximum and "\0" not in value)
+    return value
+
+
+def integer(value, minimum: int, maximum: int) -> int:
+    require(type(value) is int and minimum <= value <= maximum)
+    return value
+
+
+def build_id(value: str) -> str:
+    require(isinstance(value, str))
+    try:
+        parsed = uuid.UUID(value)
+    except (ValueError, AttributeError):
+        raise ValidationError("Ungültige Build-ID.") from None
+    require(str(parsed) == value)
+    return value
+
+
+def validate_request(value) -> dict:
+    value = object_fields(value, {"id", "board", "nodeKey", "displayName", "wifi", "mqtt", "hardware"})
+    build_id(value["id"])
+    require(value["board"] in PIN_POLICY)
+    require(isinstance(value["nodeKey"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value["nodeKey"]) is not None)
+    display_name = text(value["displayName"], 1, 480)
+    # Match the API's 120 UTF-16 code units while accepting their UTF-8 encoding.
+    require(len(display_name.encode("utf-16-le")) // 2 <= 120)
+    wifi = object_fields(value["wifi"], {"ssid", "password"})
+    text(wifi["ssid"], 1, 32)
+    password = text(wifi["password"], 0, 64)
+    require(not password or 8 <= len(password.encode("utf-8")) <= 63 or re.fullmatch(r"[0-9a-fA-F]{64}", password) is not None)
+    mqtt = object_fields(value["mqtt"], {"host", "port", "username", "password"})
+    host = text(mqtt["host"], 1, 253)
+    require(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", host) is not None)
+    if re.fullmatch(r"[0-9.]+", host):
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError:
+            raise ValidationError("Ungültiger Brokerhost.") from None
+    else:
+        require(all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in host.split(".")))
+    integer(mqtt["port"], 1, 65535)
+    require(mqtt["username"] == value["nodeKey"])
+    text(mqtt["password"], 1, 256)
+    hardware = object_fields(value["hardware"], {"soil", "tank", "pump", "light"})
+    pins = set()
+    for name, fields in {
+        "soil": {"enabled", "pin", "dryRaw", "wetRaw"},
+        "tank": {"enabled", "pin", "emptyRaw", "fullRaw"},
+        "pump": {"enabled", "pin", "activeHigh", "flowMlPerSecond"},
+        "light": {"enabled", "pin", "activeHigh"},
+    }.items():
+        component = object_fields(hardware[name], fields)
+        require(type(component["enabled"]) is bool)
+        integer(component["pin"], 0, 48)
+        if name in {"soil", "tank"}:
+            first, second = ("dryRaw", "wetRaw") if name == "soil" else ("emptyRaw", "fullRaw")
+            integer(component[first], 0, 4095)
+            integer(component[second], 0, 4095)
+            require(component[first] != component[second])
+        else:
+            require(type(component["activeHigh"]) is bool)
+        if name == "pump":
+            flow = component["flowMlPerSecond"]
+            require(type(flow) in {int, float} and math.isfinite(flow) and 0 < flow <= 100)
+        if component["enabled"]:
+            policy = "sensor" if name in {"soil", "tank"} else "output"
+            require(component["pin"] in PIN_POLICY[value["board"]][policy] and component["pin"] not in pins)
+            pins.add(component["pin"])
+    require(not hardware["pump"]["enabled"] or hardware["tank"]["enabled"])
+    return value
+
+
+def c_string(value: str) -> str:
+    """Fixed-width octal escapes also prevent injection and hex escape concatenation."""
+    return '"' + "".join(chr(byte) if 32 <= byte <= 126 and byte not in {34, 92} else f"\\{byte:03o}" for byte in value.encode("utf-8")) + '"'
+
+
+def configuration_header(request: dict) -> str:
+    values = {
+        "GB_NODE_KEY": request["nodeKey"], "GB_DISPLAY_NAME": request["displayName"],
+        "GB_WIFI_SSID": request["wifi"]["ssid"], "GB_WIFI_PASSWORD": request["wifi"]["password"],
+        "GB_MQTT_HOST": request["mqtt"]["host"], "GB_MQTT_USERNAME": request["mqtt"]["username"],
+        "GB_MQTT_PASSWORD": request["mqtt"]["password"], "GB_MQTT_PORT": request["mqtt"]["port"],
+    }
+    for component, fields in request["hardware"].items():
+        for field, value in fields.items():
+            values[f"GB_{component.upper()}_{re.sub(r'(?<!^)(?=[A-Z])', '_', field).upper()}"] = value
+    return "#pragma once\n" + "\n".join(
+        f"#define {key} {c_string(value) if isinstance(value, str) else int(value) if type(value) is bool else value}"
+        for key, value in values.items()
+    ) + "\n"
+
+
+def compile_command(command: list[str], directory: Path) -> None:
+    process = subprocess.Popen(command, cwd=directory, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        result = process.wait(timeout=1800)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        raise RuntimeError(BUILD_FAILED) from None
+    if result != 0:
+        raise RuntimeError(BUILD_FAILED)
+
+
+def compile_firmware(request: dict, archive: Path, source: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="growboss-firmware-") as temporary:
+        project = Path(temporary) / "firmware"
+        shutil.copytree(source, project, ignore=shutil.ignore_patterns("build", "sdkconfig", "sdkconfig.old", "generated_config.h", "__pycache__"))
+        header = project / "main" / "generated_config.h"
+        header.write_text(configuration_header(request))
+        header.chmod(0o600)
+        compile_command(["idf.py", "-D", f"IDF_TARGET={request['board']}", "build"], project)
+        compile_command(["idf.py", "merge-bin", "-o", "firmware.bin", "-f", "raw"], project)
+        binary = project / "build" / "firmware.bin"
+        require(binary.is_file() and binary.stat().st_size > 65536)
+        digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+        manifest = {
+            "id": request["id"], "board": request["board"], "nodeKey": request["nodeKey"],
+            "displayName": request["displayName"], "firmwareVersion": "growboss-espidf-1.0.1",
+            "espIdfVersion": "5.5.1", "file": "firmware.bin", "offset": 0, "sha256": digest,
+            "hardware": request["hardware"],
+        }
+        instructions = f"""# Growboss-Firmware flashen
+
+Zielchip: {request['board']}. Node: {request['nodeKey']}.
+Die Datei firmware.bin enthält Bootloader, Partitionstabelle und Anwendung.
+Sie wird vollständig ab Adresse 0x0 geschrieben. Mindestens 4 MB Flash erforderlich.
+
+1. Pumpe und Lichtversorgung vor dem Flashen abtrennen. ESP32 per Daten-USB anschließen.
+2. Python installieren, dann: python -m pip install esptool
+3. Den seriellen Port bestimmen (Windows COM…, macOS /dev/cu.…, Linux /dev/ttyUSB…).
+4. Flashen: python -m esptool --chip {request['board']} --port PORT write-flash 0x0 firmware.bin
+   Falls keine Verbindung: BOOT halten, RESET kurz drücken, BOOT nach Verbindungsaufbau loslassen.
+5. RESET drücken. Der Node verbindet sich mit dem gewählten WLAN und MQTT-Broker.
+
+GPIO-Zuordnung und Polarität stehen in manifest.json. Nur die ausdrücklich aktivierten
+Bauteile werden betrieben. Analogsignale dürfen höchstens 3,3 V liefern. Pumpe und
+Licht niemals direkt am GPIO betreiben: geeignete MOSFET-/Treiberstufe und bei einer
+DC-Pumpe Freilaufdiode verwenden; gemeinsame Masse. Ein externer Widerstand hält
+den Pumpentreiber während Boot/Reset ausgeschaltet. ADC-Kalibrierung muss zu den
+realen Sensoren passen. GPIO37/38 sind auf üblichen WROOM-Boards nicht herausgeführt;
+C3 GPIO2/S3 GPIO3 beeinflussen als Strapping-Pins den Bootmodus.
+
+Die Firmware enthält die benötigten WLAN- und Node-Zugangsdaten binär eingebettet.
+ZIP vertraulich behandeln. Keine Credentials stehen in Manifest oder Anleitung.
+Ein Reflash/erase-flash löscht lokale Bewässerungsreservierungen: erst nach Abklingen
+des 24-Stunden-Budgets erneut bewässern. Der Builder flasht keine Hardware automatisch.
+"""
+        temporary_archive = archive.with_suffix(".tmp")
+        try:
+            with zipfile.ZipFile(temporary_archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
+                output.write(binary, "firmware.bin")
+                output.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+                output.writestr("FLASHEN.md", instructions)
+            temporary_archive.chmod(0o600)
+            os.replace(temporary_archive, archive)
+        finally:
+            temporary_archive.unlink(missing_ok=True)
+
+
+class BuildStore:
+    def __init__(self, directory: Path, source: Path, compiler=compile_firmware, start_worker=True):
+        self.directory = directory
+        self.source = source
+        self.compiler = compiler
+        directory.mkdir(parents=True, exist_ok=True)
+        directory.chmod(0o700)
+        self.lock = threading.Lock()
+        self.jobs: dict[str, dict] = {}
+        self.queue: queue.Queue = queue.Queue(maxsize=16)
+        for path in directory.glob("*.json"):
+            try:
+                state = json.loads(path.read_text())
+                build_id(state["id"])
+                require(path.name == f"{state['id']}.json" and state["status"] in {"QUEUED", "BUILDING", "READY", "FAILED"})
+                if state["status"] in {"QUEUED", "BUILDING"}:
+                    state.update(status="FAILED", errorMessage=BUILD_INTERRUPTED)
+                    self.persist(state)
+                if state["status"] == "READY" and not self.archive(state["id"]).is_file():
+                    state.update(status="FAILED", errorMessage=BUILD_FAILED)
+                    self.persist(state)
+                self.jobs[state["id"]] = state
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        if start_worker:
+            threading.Thread(target=self.work, daemon=True, name="idf-compiler").start()
+
+    def archive(self, identifier: str) -> Path:
+        return self.directory / f"{build_id(identifier)}.zip"
+
+    def persist(self, state: dict) -> None:
+        path = self.directory / f"{state['id']}.json"
+        temporary = path.with_suffix(".tmp")
+        with temporary.open("w") as output:
+            os.chmod(temporary, 0o600)
+            json.dump(state, output, ensure_ascii=False)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+
+    @staticmethod
+    def public(state: dict) -> dict:
+        return {key: state[key] for key in ("id", "status", "errorMessage")}
+
+    def submit(self, request: dict) -> dict:
+        with self.lock:
+            existing = self.jobs.get(request["id"])
+            if existing:
+                return self.public(existing)
+            if self.queue.full():
+                raise queue.Full
+            state = {key: request[key] for key in ("id", "board", "nodeKey", "displayName")}
+            state.update(status="QUEUED", errorMessage=None)
+            self.persist(state)
+            self.jobs[state["id"]] = state
+            self.queue.put_nowait(request)
+            return self.public(state)
+
+    def get(self, identifier: str) -> dict | None:
+        with self.lock:
+            state = self.jobs.get(identifier)
+            return self.public(state) if state else None
+
+    def delete(self, identifier: str) -> None:
+        identifier = build_id(identifier)
+        with self.lock:
+            state = self.jobs.get(identifier)
+            if state and state["status"] in {"QUEUED", "BUILDING"}:
+                raise BuildPendingError
+            # Keep the in-memory state until all removals succeed so an I/O failure
+            # can be retried. UUID-only paths also cover interrupted orphan files.
+            for suffix in (".zip", ".tmp", ".json"):
+                (self.directory / f"{identifier}{suffix}").unlink(missing_ok=True)
+            self.jobs.pop(identifier, None)
+
+    def work(self) -> None:
+        while True:
+            request = self.queue.get()
+            identifier = request["id"]
+            try:
+                with self.lock:
+                    self.jobs[identifier].update(status="BUILDING")
+                    self.persist(self.jobs[identifier])
+                self.compiler(request, self.archive(identifier), self.source)
+                status, error = "READY", None
+            except Exception:
+                try:
+                    self.archive(identifier).unlink(missing_ok=True)
+                except OSError:
+                    pass
+                status, error = "FAILED", BUILD_FAILED
+            finally:
+                request.clear()  # Best-effort release of in-memory credential references.
+            with self.lock:
+                self.jobs[identifier].update(status=status, errorMessage=error)
+                try:
+                    self.persist(self.jobs[identifier])
+                except OSError:
+                    self.jobs[identifier].update(status="FAILED", errorMessage=BUILD_FAILED)
+            self.queue.task_done()
+
+
+def make_handler(store: BuildStore, token: str):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args):
+            pass  # Paths, request bodies and tokens never enter service logs.
+
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(15)
+
+        def send_json(self, status: int, value: dict):
+            data = json.dumps(value, ensure_ascii=False).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(data)
+            self.close_connection = True
+
+        def authorized(self) -> bool:
+            value = self.headers.get("Authorization", "")
+            if not hmac.compare_digest(value.encode(), ("Bearer " + token).encode()):
+                self.send_json(401, {"errorMessage": "Nicht autorisiert."})
+                return False
+            return True
+
+        def do_DELETE(self):
+            if not self.authorized():
+                return
+            match = re.fullmatch(r"/builds/([^/]+)", urlsplit(self.path).path)
+            if not match:
+                self.send_json(404, {"errorMessage": "Endpunkt nicht gefunden."})
+                return
+            try:
+                store.delete(match[1])
+            except ValidationError:
+                self.send_json(400, {"errorMessage": "Ungültige Build-ID."})
+            except BuildPendingError:
+                self.send_json(409, {"errorMessage": "Ein wartender oder laufender Build kann nicht gelöscht werden."})
+            except OSError:
+                self.send_json(503, {"errorMessage": "Der Builddienst ist nicht verfügbar."})
+            else:
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            if path == "/health":
+                self.send_json(200, {"status": "ok"})
+                return
+            if not self.authorized():
+                return
+            match = re.fullmatch(r"/builds/([0-9a-f-]{36})(/download)?", path)
+            if not match:
+                self.send_json(404, {"errorMessage": "Build nicht gefunden."})
+                return
+            try:
+                identifier = build_id(match[1])
+                state = store.get(identifier)
+                if state is None:
+                    self.send_json(404, {"errorMessage": "Build nicht gefunden."})
+                elif not match[2]:
+                    self.send_json(200, state)
+                elif state["status"] != "READY":
+                    self.send_json(409, {"errorMessage": "Build ist noch nicht verfügbar."})
+                else:
+                    with store.archive(identifier).open("rb") as archive:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Content-Disposition", f'attachment; filename="growboss-{identifier}.zip"')
+                        self.send_header("Content-Length", str(os.fstat(archive.fileno()).st_size))
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        shutil.copyfileobj(archive, self.wfile)
+            except (ValidationError, OSError):
+                self.send_json(404, {"errorMessage": "Build nicht gefunden."})
+
+        def do_POST(self):
+            if not self.authorized():
+                return
+            if urlsplit(self.path).path != "/builds":
+                self.send_json(404, {"errorMessage": "Endpunkt nicht gefunden."})
+                return
+            try:
+                require(self.headers.get("Transfer-Encoding") is None)
+                require(self.headers.get("Content-Type", "").split(";")[0] == "application/json")
+                length = int(self.headers.get("Content-Length", "0"))
+                require(0 < length <= MAX_REQUEST_BYTES)
+                def unique_object(pairs):
+                    result = {}
+                    for key, value in pairs:
+                        require(key not in result)
+                        result[key] = value
+                    return result
+                request = validate_request(json.loads(self.rfile.read(length), object_pairs_hook=unique_object))
+                self.send_json(202, store.submit(request))
+            except queue.Full:
+                self.send_json(503, {"errorMessage": "Die Build-Warteschlange ist voll."})
+            except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+                self.send_json(400, {"errorMessage": "Ungültige Build-Konfiguration."})
+            except OSError:
+                self.send_json(503, {"errorMessage": "Der Builddienst ist nicht verfügbar."})
+
+    return Handler
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    bearer = os.environ.get("FIRMWARE_BUILDER_TOKEN", "")
+    if len(bearer) < 32:
+        raise SystemExit("FIRMWARE_BUILDER_TOKEN muss mindestens 32 Zeichen enthalten.")
+    store = BuildStore(Path(os.environ.get("BUILDER_DATA", "/data")), Path(os.environ.get("FIRMWARE_SOURCE", "/opt/growboss/firmware")))
+    server = ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("BUILDER_PORT", "3012"))), make_handler(store, bearer))
+    server.daemon_threads = True
+    server.serve_forever()

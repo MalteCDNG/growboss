@@ -1,0 +1,16 @@
+node_modules/
+.pnpm-store/
+.env
+.env.*
+!.env.example
+dist/
+.next/
+coverage/
+playwright-report/
+test-results/
+*.log
+.DS_Store
+artifacts/
+.runtime/
+__pycache__/
+*.tsbuildinfo

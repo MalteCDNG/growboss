@@ -1,0 +1,1 @@
+ALTER TABLE "PlantProfile" ADD COLUMN "archivedAt" TIMESTAMPTZ(3);
