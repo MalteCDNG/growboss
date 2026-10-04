@@ -26,6 +26,7 @@ import type { Device, Node } from '@/lib/types';
 import { Empty, PageTitle, QueryState, StatusChip } from './common';
 import { NodeRenameButton, NodeSetupButton } from './node-setup';
 import { NodeDeleteButton } from './node-delete';
+import { motion } from './motion';
 
 function DeviceControl({ device }: { device: Device }) {
   const client = useQueryClient();
@@ -107,11 +108,7 @@ export function Nodes() {
   const nodes = useQuery({ queryKey: ['nodes'], queryFn: () => api<Node[]>('/nodes') });
   return (
     <>
-      <PageTitle
-        title="Verbundene Nodes"
-        description="Firmware, Fähigkeiten und Geräte deiner ESP32-Einheiten."
-        action={<NodeSetupButton />}
-      />
+      <PageTitle title="Verbundene Nodes" action={<NodeSetupButton />} />
       <QueryState
         loading={nodes.isPending}
         error={nodes.error}
@@ -125,8 +122,13 @@ export function Nodes() {
           description="Konfiguriere einen ESP32. Nach dem Flashen meldet er sich automatisch."
         />
       )}
-      {nodes.data?.map((node) => (
-        <Card key={node.id} sx={{ mb: 2 }}>
+      {nodes.data?.map((node, index) => (
+        <Card
+          key={node.id}
+          className="gb-reveal"
+          style={{ animationDelay: motion.stagger(index) }}
+          sx={{ mb: 2 }}
+        >
           <CardContent sx={{ p: 3 }}>
             <Stack
               direction={{ xs: 'column', sm: 'row' }}

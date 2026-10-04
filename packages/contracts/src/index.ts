@@ -474,6 +474,7 @@ export const profileSchema = z
   })
   .passthrough();
 export const createProfileSchema = profileSchema.omit({ canDelete: true }).strict();
+export const updateProfileSchema = createProfileSchema.omit({ key: true });
 export const settingsSchema = z
   .object({
     system: z.record(z.unknown()),

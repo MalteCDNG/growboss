@@ -1,0 +1,116 @@
+:root {
+  --gb-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --gb-feedback: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes gb-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes gb-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes gb-step-forward {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes gb-step-back {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes gb-dialog {
+  from {
+    transform: translateY(16px) scale(0.985);
+  }
+  to {
+    transform: translateY(0) scale(1);
+  }
+}
+
+.gb-page-enter {
+  animation: gb-reveal 460ms var(--gb-ease) both;
+}
+.gb-reveal {
+  animation: gb-reveal 480ms var(--gb-ease) both;
+}
+.gb-row-reveal {
+  animation: gb-fade 420ms var(--gb-ease) both;
+}
+.gb-step-forward {
+  animation: gb-step-forward 420ms var(--gb-ease) both;
+}
+.gb-step-back {
+  animation: gb-step-back 420ms var(--gb-ease) both;
+}
+
+.gb-interactive-card {
+  transition:
+    transform 260ms var(--gb-ease),
+    box-shadow 260ms var(--gb-feedback),
+    border-color 200ms var(--gb-feedback);
+}
+
+.gb-interactive-card:focus-within {
+  border-color: #8bad9a;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .gb-interactive-card:hover {
+    transform: translateY(-3px);
+    border-color: #b9cec0;
+    box-shadow: 0 8px 24px -12px rgb(12 76 54 / 24%);
+  }
+  .gb-interactive-card:hover .gb-card-arrow {
+    transform: translateX(3px);
+  }
+}
+
+.gb-card-arrow {
+  transition: transform 260ms var(--gb-ease);
+}
+.gb-interactive-card:active {
+  transform: translateY(-1px);
+}
+
+/* Also cover MUI's inline transitions, progress bars and loading indicators. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .gb-interactive-card:hover,
+  .gb-interactive-card:active,
+  .gb-interactive-card:hover .gb-card-arrow {
+    transform: none;
+  }
+}

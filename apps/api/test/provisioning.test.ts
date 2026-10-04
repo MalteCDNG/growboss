@@ -19,6 +19,7 @@ function fixture() {
   const builds = new Map<string, FirmwareBuild>();
   const audits: unknown[] = [];
   const db = {
+    plantProfile: { findUnique: vi.fn().mockResolvedValue(null) },
     node: {
       findUnique: vi.fn(
         async ({ where }: { where: { id: string } }) => nodes.get(where.id) ?? null,

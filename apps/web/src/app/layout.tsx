@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Providers } from '@/components/providers';
 import { Shell } from '@/components/shell';
 import { OnboardingGate } from '@/components/onboarding-gate';
+import './motion.css';
 
 export const metadata: Metadata = {
   title: 'Growboss · Gartensteuerung',

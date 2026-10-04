@@ -5,8 +5,8 @@ import { DomainError } from '../modules/irrigation/domain/safety';
 
 type ProfileStore = Pick<Prisma.TransactionClient, 'plantProfile'>;
 export async function resolvePlantProfile(db: ProfileStore, key: string): Promise<Profile> {
-  if (Object.hasOwn(plantProfiles, key)) return profileSchema.parse(plantProfiles[key]);
   const stored = await db.plantProfile.findUnique({ where: { key } });
+  if (!stored && Object.hasOwn(plantProfiles, key)) return profileSchema.parse(plantProfiles[key]);
   if (!stored || stored.archivedAt)
     throw new DomainError('PROFILE_NOT_FOUND', 'Das Pflanzenprofil wurde nicht gefunden.', 400);
   return profileSchema.parse(stored.definition);
@@ -16,9 +16,10 @@ export async function listPlantProfiles(db: ProfileStore): Promise<Profile[]> {
     where: { archivedAt: null },
     orderBy: { createdAt: 'asc' },
   });
+  const overrides = new Map(stored.map((item) => [item.key, item.definition]));
   return [
     ...Object.values(plantProfiles).map((profile) => ({
-      ...profileSchema.parse(profile),
+      ...profileSchema.parse(overrides.get(profile.key) ?? profile),
       canDelete: false,
     })),
     ...stored

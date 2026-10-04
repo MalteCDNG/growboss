@@ -12,6 +12,7 @@ import {
   nodeProvisionRequestSchema,
   nodeUpdateSchema,
   hotspotConfigurationSchema,
+  updateProfileSchema,
 } from '@growboss/contracts';
 import { z } from 'zod';
 import { createOpenApiDocument, apiTags } from '../src/common/openapi';
@@ -78,13 +79,13 @@ describe('Deutsche OpenAPI-Dokumentation ohne Hardwarezugriff', () => {
   });
   afterAll(async () => app.close());
 
-  it('dokumentiert alle 37 echten Operationen mit deutschen Beschreibungen und Fehlerhülle', () => {
+  it('dokumentiert alle 38 echten Operationen mit deutschen Beschreibungen und Fehlerhülle', () => {
     const operations = Object.values(document.paths).flatMap((path) =>
       Object.entries(path ?? {})
         .filter(([method]) => ['get', 'post', 'put', 'patch', 'delete'].includes(method))
         .map(([, operation]) => operation as OperationObject),
     );
-    expect(operations).toHaveLength(37);
+    expect(operations).toHaveLength(38);
     expect(document.info.title).toBe('Growboss API · Lokale Pflanzensteuerung');
     for (const operation of operations) {
       expect(operation.summary?.length).toBeGreaterThan(10);
@@ -128,6 +129,7 @@ describe('Deutsche OpenAPI-Dokumentation ohne Hardwarezugriff', () => {
 
   it('verwendet Request-Beispiele, die von den unveränderten Runtime-Schemas akzeptiert werden', () => {
     const inputs: [string, 'post' | 'put' | 'patch', z.ZodTypeAny][] = [
+      ['/profiles/{key}', 'put', updateProfileSchema],
       ['/plants', 'post', createPlantSchema],
       ['/plants/{id}', 'patch', updatePlantSchema],
       ['/plants/{id}/irrigate', 'post', irrigationRequestSchema],

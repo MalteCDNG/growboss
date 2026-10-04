@@ -18,6 +18,7 @@ import { OnboardingPlant } from './onboarding-plant';
 import { OnboardingDevices } from './onboarding-devices';
 import { OnboardingLight } from './onboarding-light';
 import { NodeSetupButton } from './node-setup';
+import { AnimatedPanel, motion } from './motion';
 
 const steps = [
   'Willkommen',
@@ -268,6 +269,7 @@ function Review({ plant, onBack }: { plant: Plant | null; onBack: () => void }) 
 
 export function OnboardingWizard() {
   const [step, setStep] = useState(0);
+  const [direction, setDirection] = useState<'forward' | 'back'>('forward');
   const [plant, setPlant] = useState<Plant | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const state = useQuery({
@@ -280,8 +282,14 @@ export function OnboardingWizard() {
   useEffect(() => {
     title.current?.focus();
   }, [step]);
-  const next = () => setStep((current) => current + 1);
-  const back = () => setStep((current) => current - 1);
+  const next = () => {
+    setDirection('forward');
+    setStep((current) => current + 1);
+  };
+  const back = () => {
+    setDirection('back');
+    setStep((current) => current - 1);
+  };
   return (
     <Box sx={{ maxWidth: 780, mx: 'auto' }}>
       <Typography
@@ -315,88 +323,97 @@ export function OnboardingWizard() {
           '& .MuiFormControlLabel-root': { minHeight: 44 },
         }}
       >
-        <Typography
-          ref={title}
-          component="h2"
-          tabIndex={-1}
-          sx={{ fontSize: 22, fontWeight: 600, mb: 2.5, outline: 'none' }}
-        >
-          {steps[step]}
-        </Typography>
-        {step === 0 && (
-          <Stack spacing={2.5}>
-            <QueryState
-              loading={state.isPending}
-              error={state.error}
-              retry={() => {
-                void state.refetch();
-              }}
-            />
-            {state.data && (
-              <>
-                <Typography color="text.secondary" variant="body2">
-                  In wenigen Schritten richtest du deinen Garten ein. Vorhandene Einstellungen
-                  bleiben erhalten.
-                </Typography>
-                <Stack spacing={2}>
-                  {[
-                    {
-                      icon: <WaterDropOutlined />,
-                      title: 'Bewässerung',
-                      text: 'Wassermenge in ml · vom Node bestätigt',
-                    },
-                    {
-                      icon: <WbSunnyOutlined />,
-                      title: 'Licht',
-                      text: 'Lichtzeiten und Helligkeit',
-                    },
-                    {
-                      icon: <SensorsOutlined />,
-                      title: 'Messdaten',
-                      text: 'Livewerte mit Status und Messzeit',
-                    },
-                  ].map((item) => (
-                    <Stack key={item.title} direction="row" gap={1.5} alignItems="center">
-                      <Box color="primary.main" sx={{ display: 'flex' }}>
-                        {item.icon}
-                      </Box>
-                      <Box>
-                        <Typography variant="body2" fontWeight={600}>
-                          {item.title}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {item.text}
-                        </Typography>
-                      </Box>
-                    </Stack>
-                  ))}
-                </Stack>
-                {state.data.completed && (
-                  <Typography variant="caption" color="text.secondary">
-                    Einrichtung bereits abgeschlossen · du kannst sie erneut durchgehen.
+        <AnimatedPanel transitionKey={step} direction={direction}>
+          <Typography
+            ref={title}
+            component="h2"
+            tabIndex={-1}
+            sx={{ fontSize: 22, fontWeight: 600, mb: 2.5, outline: 'none' }}
+          >
+            {steps[step]}
+          </Typography>
+          {step === 0 && (
+            <Stack spacing={2.5}>
+              <QueryState
+                loading={state.isPending}
+                error={state.error}
+                retry={() => {
+                  void state.refetch();
+                }}
+              />
+              {state.data && (
+                <>
+                  <Typography color="text.secondary" variant="body2">
+                    In wenigen Schritten richtest du deinen Garten ein. Vorhandene Einstellungen
+                    bleiben erhalten.
                   </Typography>
-                )}
-                <Button variant="contained" onClick={next} sx={{ alignSelf: { sm: 'flex-end' } }}>
-                  Einrichtung starten
-                </Button>
-              </>
-            )}
-          </Stack>
-        )}
-        {step === 1 && <SystemCheck onDone={next} onBack={back} />}
-        {step === 2 && (
-          <OnboardingPlant
-            selected={plant}
-            onDone={(selected) => {
-              setPlant(selected);
-              next();
-            }}
-            onBack={back}
-          />
-        )}
-        {step === 3 && <OnboardingDevices plant={plant} onDone={next} onBack={back} />}
-        {step === 4 && <OnboardingLight plant={plant} onDone={next} onBack={back} />}
-        {step === 5 && <Review plant={plant} onBack={back} />}
+                  <Stack spacing={2}>
+                    {[
+                      {
+                        icon: <WaterDropOutlined />,
+                        title: 'Bewässerung',
+                        text: 'Wassermenge in ml · vom Node bestätigt',
+                      },
+                      {
+                        icon: <WbSunnyOutlined />,
+                        title: 'Licht',
+                        text: 'Lichtzeiten und Helligkeit',
+                      },
+                      {
+                        icon: <SensorsOutlined />,
+                        title: 'Messdaten',
+                        text: 'Livewerte mit Status und Messzeit',
+                      },
+                    ].map((item, index) => (
+                      <Stack
+                        key={item.title}
+                        className="gb-reveal"
+                        style={{ animationDelay: motion.stagger(index + 1) }}
+                        direction="row"
+                        gap={1.5}
+                        alignItems="center"
+                      >
+                        <Box color="primary.main" sx={{ display: 'flex' }}>
+                          {item.icon}
+                        </Box>
+                        <Box>
+                          <Typography variant="body2" fontWeight={600}>
+                            {item.title}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {item.text}
+                          </Typography>
+                        </Box>
+                      </Stack>
+                    ))}
+                  </Stack>
+                  {state.data.completed && (
+                    <Typography variant="caption" color="text.secondary">
+                      Einrichtung bereits abgeschlossen · du kannst sie erneut durchgehen.
+                    </Typography>
+                  )}
+                  <Button variant="contained" onClick={next} sx={{ alignSelf: { sm: 'flex-end' } }}>
+                    Einrichtung starten
+                  </Button>
+                </>
+              )}
+            </Stack>
+          )}
+          {step === 1 && <SystemCheck onDone={next} onBack={back} />}
+          {step === 2 && (
+            <OnboardingPlant
+              selected={plant}
+              onDone={(selected) => {
+                setPlant(selected);
+                next();
+              }}
+              onBack={back}
+            />
+          )}
+          {step === 3 && <OnboardingDevices plant={plant} onDone={next} onBack={back} />}
+          {step === 4 && <OnboardingLight plant={plant} onDone={next} onBack={back} />}
+          {step === 5 && <Review plant={plant} onBack={back} />}
+        </AnimatedPanel>
       </Box>
     </Box>
   );

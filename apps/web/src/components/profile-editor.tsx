@@ -11,16 +11,30 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
+  Switch,
   MenuItem,
   TextField,
   Typography,
 } from '@mui/material';
 import { api, json } from '@/lib/api';
 
-export function ProfileEditor({ profiles, onClose }: { profiles: Profile[]; onClose: () => void }) {
+export function ProfileEditor({
+  profiles,
+  profile: existing,
+  onClose,
+}: {
+  profiles: Profile[];
+  profile?: Profile;
+  onClose: () => void;
+}) {
   const client = useQueryClient();
   const [template, setTemplate] = useState(profiles[0]?.key ?? '');
-  const initial = profiles[0];
+  const initial = existing ?? profiles[0];
+  const [lightingEnabled, setLightingEnabled] = useState(
+    existing ? Boolean(existing.lighting) : true,
+  );
+  const [climateEnabled, setClimateEnabled] = useState(existing ? Boolean(existing.climate) : true);
   const fields = (profile?: Profile) => ({
     min: String(profile?.irrigation.moisture.targetMin ?? 40),
     max: String(profile?.irrigation.moisture.targetMax ?? 65),
@@ -33,15 +47,25 @@ export function ProfileEditor({ profiles, onClose }: { profiles: Profile[]; onCl
     tempMin: String(profile?.climate?.temperature.min ?? 18),
     tempMax: String(profile?.climate?.temperature.max ?? 28),
   });
-  const [name, setName] = useState('');
-  const [key, setKey] = useState('');
+  const [name, setName] = useState(existing?.name ?? '');
+  const [key, setKey] = useState(existing?.key ?? '');
   const [values, setValues] = useState(fields(initial));
   const [validation, setValidation] = useState('');
   const save = useMutation({
-    mutationFn: (profile: Profile) =>
-      api<Profile>('/profiles', { method: 'POST', body: json(profile) }),
+    mutationFn: (profile: Profile) => {
+      const { key: profileKey, ...definition } = profile;
+      return existing
+        ? api<Profile>(`/profiles/${encodeURIComponent(profileKey)}`, {
+            method: 'PUT',
+            body: json(definition),
+          })
+        : api<Profile>('/profiles', { method: 'POST', body: json(profile) });
+    },
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['settings'] });
+      await client.invalidateQueries({
+        predicate: (query) =>
+          ['settings', 'plants', 'plant', 'automation'].includes(String(query.queryKey[0])),
+      });
       onClose();
     },
   });
@@ -64,13 +88,14 @@ export function ProfileEditor({ profiles, onClose }: { profiles: Profile[]; onCl
   );
   return (
     <Dialog open onClose={save.isPending ? undefined : onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Pflanzenprofil anlegen</DialogTitle>
+      <DialogTitle>{existing ? 'Pflanzenprofil bearbeiten' : 'Pflanzenprofil anlegen'}</DialogTitle>
       <DialogContent>
         <Box
           component="form"
-          id="create-profile"
+          id="profile-form"
           onSubmit={(e) => {
             e.preventDefault();
+            if (save.isPending) return;
             const result = createProfileSchema.safeParse({
               key,
               name,
@@ -82,13 +107,21 @@ export function ProfileEditor({ profiles, onClose }: { profiles: Profile[]; onCl
                   maxPerDayMl: Number(values.day),
                 },
               },
-              lighting: {
-                photoperiod: { start: values.start, end: values.end },
-                brightnessPercent: Number(values.brightness),
-              },
-              climate: {
-                temperature: { min: Number(values.tempMin), max: Number(values.tempMax) },
-              },
+              ...(lightingEnabled
+                ? {
+                    lighting: {
+                      photoperiod: { start: values.start, end: values.end },
+                      brightnessPercent: Number(values.brightness),
+                    },
+                  }
+                : {}),
+              ...(climateEnabled
+                ? {
+                    climate: {
+                      temperature: { min: Number(values.tempMin), max: Number(values.tempMax) },
+                    },
+                  }
+                : {}),
             });
             if (!result.success) {
               setValidation(
@@ -96,7 +129,7 @@ export function ProfileEditor({ profiles, onClose }: { profiles: Profile[]; onCl
               );
               return;
             }
-            if (profiles.some((profile) => profile.key === result.data.key)) {
+            if (!existing && profiles.some((profile) => profile.key === result.data.key)) {
               setValidation('Dieser Profilschlüssel ist bereits vergeben.');
               return;
             }
@@ -105,37 +138,49 @@ export function ProfileEditor({ profiles, onClose }: { profiles: Profile[]; onCl
           }}
           sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, pt: 1 }}
         >
-          <TextField
-            select
-            label="Vorlage"
-            value={template}
-            sx={{ gridColumn: '1 / -1' }}
-            onChange={(e) => {
-              setTemplate(e.target.value);
-              setValues(fields(profiles.find((profile) => profile.key === e.target.value)));
-            }}
-          >
-            {profiles.map((profile) => (
-              <MenuItem key={profile.key} value={profile.key}>
-                {profile.name}
-              </MenuItem>
-            ))}
-          </TextField>
+          {existing && (
+            <Typography variant="body2" color="text.secondary" sx={{ gridColumn: '1 / -1' }}>
+              Bewässerungsgrenzen gelten für künftige Vorgänge aller Pflanzen mit diesem Profil.
+              Bestehende Lichtpläne bleiben unverändert.
+            </Typography>
+          )}
+          {!existing && (
+            <TextField
+              select
+              label="Vorlage"
+              value={template}
+              sx={{ gridColumn: '1 / -1' }}
+              onChange={(e) => {
+                setTemplate(e.target.value);
+                const selected = profiles.find((profile) => profile.key === e.target.value);
+                setValues(fields(selected));
+                setLightingEnabled(Boolean(selected?.lighting));
+                setClimateEnabled(Boolean(selected?.climate));
+              }}
+            >
+              {profiles.map((profile) => (
+                <MenuItem key={profile.key} value={profile.key}>
+                  {profile.name}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
           <TextField
             required
             label="Profilname"
             value={name}
             onChange={(e) => {
               setName(e.target.value);
-              setKey(
-                e.target.value
-                  .toLowerCase()
-                  .normalize('NFKD')
-                  .replace(/[\u0300-\u036f]/g, '')
-                  .replace(/[^a-z0-9_-]+/g, '-')
-                  .replace(/^-+|-+$/g, '')
-                  .slice(0, 64),
-              );
+              if (!existing)
+                setKey(
+                  e.target.value
+                    .toLowerCase()
+                    .normalize('NFKD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .replace(/[^a-z0-9_-]+/g, '-')
+                    .replace(/^-+|-+$/g, '')
+                    .slice(0, 64),
+                );
             }}
             slotProps={{ htmlInput: { maxLength: 120 } }}
           />
@@ -143,8 +188,11 @@ export function ProfileEditor({ profiles, onClose }: { profiles: Profile[]; onCl
             required
             label="Profilschlüssel"
             value={key}
+            disabled={Boolean(existing)}
             onChange={(e) => setKey(e.target.value)}
-            helperText="Eindeutig, z. B. basilikum"
+            helperText={
+              existing ? 'Bleibt für Pflanzenzuordnungen unverändert' : 'Eindeutig, z. B. basilikum'
+            }
             slotProps={{ htmlInput: { pattern: '[a-zA-Z0-9_-]+', maxLength: 64 } }}
           />
           <Typography variant="subtitle2" sx={{ gridColumn: '1 / -1' }}>
@@ -158,25 +206,53 @@ export function ProfileEditor({ profiles, onClose }: { profiles: Profile[]; onCl
           <Typography variant="subtitle2" sx={{ gridColumn: '1 / -1' }}>
             Licht und Temperatur
           </Typography>
-          <TextField
-            required
-            type="time"
-            label="Licht an"
-            value={values.start}
-            onChange={(e) => setValues({ ...values, start: e.target.value })}
-            slotProps={{ inputLabel: { shrink: true } }}
+          <FormControlLabel
+            control={
+              <Switch
+                checked={lightingEnabled}
+                onChange={(e) => setLightingEnabled(e.target.checked)}
+              />
+            }
+            label="Lichtwerte hinterlegen"
+            sx={{ gridColumn: '1 / -1' }}
           />
-          <TextField
-            required
-            type="time"
-            label="Licht aus"
-            value={values.end}
-            onChange={(e) => setValues({ ...values, end: e.target.value })}
-            slotProps={{ inputLabel: { shrink: true } }}
+          {lightingEnabled && (
+            <>
+              <TextField
+                required
+                type="time"
+                label="Licht an"
+                value={values.start}
+                onChange={(e) => setValues({ ...values, start: e.target.value })}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+              <TextField
+                required
+                type="time"
+                label="Licht aus"
+                value={values.end}
+                onChange={(e) => setValues({ ...values, end: e.target.value })}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+              {numberField('brightness', 'Helligkeit (%)', 0, 100)}
+            </>
+          )}
+          <FormControlLabel
+            control={
+              <Switch
+                checked={climateEnabled}
+                onChange={(e) => setClimateEnabled(e.target.checked)}
+              />
+            }
+            label="Temperaturgrenzen hinterlegen"
+            sx={{ gridColumn: '1 / -1' }}
           />
-          {numberField('brightness', 'Helligkeit (%)', 0, 100)}
-          {numberField('tempMin', 'Temperatur min. (°C)', -80, 120)}
-          {numberField('tempMax', 'Temperatur max. (°C)', -80, 120)}
+          {climateEnabled && (
+            <>
+              {numberField('tempMin', 'Temperatur min. (°C)', -80, 120)}
+              {numberField('tempMax', 'Temperatur max. (°C)', -80, 120)}
+            </>
+          )}
           {(validation || save.error) && (
             <Alert severity="error" sx={{ gridColumn: '1 / -1' }}>
               {validation || save.error?.message}
@@ -188,8 +264,12 @@ export function ProfileEditor({ profiles, onClose }: { profiles: Profile[]; onCl
         <Button onClick={onClose} disabled={save.isPending}>
           Abbrechen
         </Button>
-        <Button type="submit" form="create-profile" variant="contained" disabled={save.isPending}>
-          {save.isPending ? 'Wird gespeichert…' : 'Profil anlegen'}
+        <Button type="submit" form="profile-form" variant="contained" disabled={save.isPending}>
+          {save.isPending
+            ? 'Wird gespeichert…'
+            : existing
+              ? 'Änderungen speichern'
+              : 'Profil anlegen'}
         </Button>
       </DialogActions>
     </Dialog>

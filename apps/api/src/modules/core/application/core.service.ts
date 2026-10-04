@@ -5,6 +5,7 @@ import {
   updatePlantSchema,
   measurementSchema,
   createProfileSchema,
+  updateProfileSchema,
 } from '@growboss/contracts';
 import { plantProfiles } from '@growboss/config';
 import {
@@ -294,6 +295,25 @@ export class CoreService {
       throw error;
     }
     this.realtime.emit('profile.created', value);
+    return value;
+  }
+  async updateProfile(inputKey: string, input: unknown) {
+    const key = createProfileSchema.shape.key.parse(inputKey);
+    const definition = updateProfileSchema.parse(input);
+    const value = { key, ...definition };
+    await this.db.$transaction(async (tx) => {
+      const lock = `profile:${key}`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lock}))::text`;
+      const stored = await tx.plantProfile.findUnique({ where: { key } });
+      if (stored?.archivedAt || (!stored && !Object.hasOwn(plantProfiles, key)))
+        throw new DomainError('PROFILE_NOT_FOUND', 'Das Pflanzenprofil wurde nicht gefunden.', 404);
+      await tx.plantProfile.upsert({
+        where: { key },
+        create: { key, definition: value as Prisma.InputJsonObject },
+        update: { definition: value as Prisma.InputJsonObject },
+      });
+    });
+    this.realtime.emit('profile.updated', value);
     return value;
   }
   async deleteProfile(input: string): Promise<void> {

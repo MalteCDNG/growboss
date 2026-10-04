@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { ApiParam, ApiQuery } from '@nestjs/swagger';
@@ -242,6 +243,35 @@ export class CoreController {
   @ApiErrors({ 400: ['VALIDATION_ERROR'], 409: ['PROFILE_EXISTS'] })
   createProfile(@Body() input: unknown) {
     return this.core.createProfile(input);
+  }
+
+  @Put('profiles/:key')
+  @ApiEndpoint(
+    'Pflanzenprofil bearbeiten',
+    'Ersetzt die Werte eines vorhandenen Profils dauerhaft, einschließlich Standardprofilen. Der Schlüssel bleibt unverändert. Neue Bewässerungsgrenzen gelten für künftige Vorgänge aller zugeordneten Pflanzen; vorhandene Lichtpläne bleiben unverändert. Das Speichern sendet keine Gerätebefehle. Archivierte oder unbekannte Profile sind nicht bearbeitbar.',
+    apiTags.settings,
+    reference('PlantProfile'),
+  )
+  @ApiParam({
+    name: 'key',
+    description: 'Unveränderlicher Profilschlüssel aus GET /settings.',
+    schema: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,64}$' },
+    example: 'tomato',
+  })
+  @ApiInput(
+    'PlantProfileUpdate',
+    'Vollständige Profilwerte ohne key und canDelete. Optionale Licht- und Temperaturmodule können entfallen.',
+    {
+      name: 'Tomate',
+      irrigation: {
+        moisture: { targetMin: 40, targetMax: 65 },
+        limits: { maxPerCycleMl: 250, minimumIntervalMinutes: 180, maxPerDayMl: 1000 },
+      },
+    },
+  )
+  @ApiErrors({ 400: ['VALIDATION_ERROR'], 404: ['PROFILE_NOT_FOUND'] })
+  updateProfile(@Param('key') key: string, @Body() input: unknown) {
+    return this.core.updateProfile(key, input);
   }
 
   @Delete('profiles/:key')

@@ -12,40 +12,27 @@ import {
   ListItemButton,
   ListItemText,
   Stack,
-  Tooltip,
   Typography,
 } from '@mui/material';
-import { Circle, Close, Menu, SpaOutlined } from '@mui/icons-material';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '@/lib/api';
-import type { Health } from '@/lib/types';
+import { Close, Menu, SpaOutlined } from '@mui/icons-material';
+import { motion } from './motion';
 
 const links = [
   { href: '/', label: 'Übersicht' },
   { href: '/plants', label: 'Pflanzen' },
   { href: '/nodes', label: 'Nodes' },
+  { href: '/profiles', label: 'Profile' },
   { href: '/settings', label: 'Einstellungen' },
 ];
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
-  const health = useQuery({ queryKey: ['health'], queryFn: () => api<Health>('/health') });
-  const connected =
-    health.data?.status === 'ok' &&
-    health.data.database === 'up' &&
-    health.data.mqtt === 'connected';
-  const status = health.isError
-    ? 'Offline'
-    : connected
-      ? 'Verbunden'
-      : health.isPending
-        ? 'Verbinden'
-        : 'Prüfen';
+  const garden = path === '/';
   const selected = (href: string) => (href === '/' ? path === '/' : path.startsWith(href));
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+    <Box sx={{ minHeight: '100vh', bgcolor: garden ? '#f6f8f4' : 'background.default' }}>
       <Box
         component="header"
         sx={{ borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper' }}
@@ -54,10 +41,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
           direction="row"
           alignItems="center"
           sx={{
-            maxWidth: 1320,
+            maxWidth: 1440,
             mx: 'auto',
             px: { xs: 2, sm: 3, md: 4, lg: 5 },
-            minHeight: { xs: 64, md: 68 },
+            minHeight: { xs: 64, md: 74 },
             gap: { xs: 1, md: 4, lg: 6 },
           }}
         >
@@ -113,8 +100,20 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   whiteSpace: 'nowrap',
                   fontWeight: selected(item.href) ? 600 : 400,
                   color: selected(item.href) ? 'primary.main' : 'text.secondary',
-                  borderBottom: 2,
-                  borderColor: selected(item.href) ? 'primary.main' : 'transparent',
+                  position: 'relative',
+                  transition: `color 180ms ${motion.ease}`,
+                  '&::after': {
+                    content: '""',
+                    position: 'absolute',
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    height: 2,
+                    bgcolor: 'primary.main',
+                    transform: selected(item.href) ? 'scaleX(1)' : 'scaleX(0)',
+                    transformOrigin: 'center',
+                    transition: `transform 300ms ${motion.ease}`,
+                  },
                   '&:hover': { color: 'primary.main' },
                   '&.Mui-focusVisible': {
                     outline: '2px solid',
@@ -127,49 +126,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </ButtonBase>
             ))}
           </Box>
-          <Tooltip
-            title={
-              health.isError
-                ? health.error.message
-                : connected
-                  ? 'Controller und MQTT verbunden'
-                  : 'Controller-Verbindung prüfen'
-            }
-          >
-            <Stack
-              direction="row"
-              spacing={0.75}
-              alignItems="center"
-              role="status"
-              aria-label={status}
-              sx={{ ml: 'auto', flexShrink: 0, color: 'text.secondary' }}
-            >
-              <Circle
-                aria-hidden
-                sx={{
-                  fontSize: 8,
-                  color: connected
-                    ? 'success.main'
-                    : health.isError
-                      ? 'error.main'
-                      : 'warning.main',
-                }}
-              />
-              <Typography
-                component="span"
-                sx={{
-                  fontSize: 13,
-                  ...(connected ? { '@media (max-width: 359px)': { display: 'none' } } : {}),
-                }}
-              >
-                {status}
-              </Typography>
-            </Stack>
-          </Tooltip>
           <IconButton
             aria-label="Navigation öffnen"
             onClick={() => setOpen(true)}
-            sx={{ display: { md: 'none' }, color: 'text.primary', ml: { xs: 0, sm: 1 } }}
+            sx={{ display: { md: 'none' }, color: 'text.primary', ml: 'auto' }}
           >
             <Menu />
           </IconButton>
@@ -211,14 +171,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
         component="main"
         sx={{
           width: '100%',
-          maxWidth: 1320,
+          maxWidth: garden ? 1440 : 1320,
           mx: 'auto',
-          px: { xs: 2, sm: 3, md: 4, lg: 5 },
-          py: { xs: 3, md: 4 },
+          px: { xs: 2, sm: 3, md: 4, lg: garden ? 7 : 5 },
+          py: { xs: 3, md: garden ? 6 : 4 },
           minWidth: 0,
         }}
       >
-        {children}
+        <Box key={path} className="gb-page-enter">
+          {children}
+        </Box>
       </Box>
     </Box>
   );

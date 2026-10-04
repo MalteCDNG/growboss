@@ -15,7 +15,9 @@ import { StructuredLogger } from '../src/common/logging';
 describe('REST controllers and validation with mocked persistence', () => {
   let app: INestApplication;
   const db = {
-    plantProfile: { findUnique: vi.fn().mockResolvedValue(null) },
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
+    plantProfile: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn() },
     plant: {
       findMany: vi.fn().mockResolvedValue([]),
       findUnique: vi.fn().mockResolvedValue(null),
@@ -25,6 +27,9 @@ describe('REST controllers and validation with mocked persistence', () => {
     node: { findMany: vi.fn().mockResolvedValue([]), findUnique: vi.fn() },
   };
   beforeEach(async () => {
+    db.$transaction.mockImplementation((callback: (tx: typeof db) => Promise<unknown>) =>
+      callback(db),
+    );
     db.plant.findMany.mockResolvedValue([]);
     db.plant.findUnique.mockResolvedValue(null);
     const module = await Test.createTestingModule({
@@ -49,6 +54,26 @@ describe('REST controllers and validation with mocked persistence', () => {
     const response = await request(app.getHttpServer()).get('/plants');
     expect(response.status).toBe(200);
     expect(response.body).toEqual([]);
+  });
+  it('updates profiles by their stable path key and rejects body keys before writes', async () => {
+    const definition = {
+      name: 'Tomate angepasst',
+      irrigation: {
+        moisture: { targetMin: 40, targetMax: 65 },
+        limits: { maxPerCycleMl: 250, minimumIntervalMinutes: 180, maxPerDayMl: 1000 },
+      },
+    };
+    const invalid = await request(app.getHttpServer())
+      .put('/profiles/tomato')
+      .send({ ...definition, key: 'other' });
+    expect(invalid.status).toBe(400);
+    expect(db.plantProfile.upsert).not.toHaveBeenCalled();
+    const updated = await request(app.getHttpServer()).put('/profiles/tomato').send(definition);
+    expect(updated.status).toBe(200);
+    expect(updated.body).toEqual({ key: 'tomato', ...definition });
+    const missing = await request(app.getHttpServer()).put('/profiles/missing').send(definition);
+    expect(missing.status).toBe(404);
+    expect(db.plantProfile.upsert).toHaveBeenCalledOnce();
   });
   it('returns 400 for malformed JSON and 413 for an oversized body', async () => {
     const malformed = await request(app.getHttpServer())

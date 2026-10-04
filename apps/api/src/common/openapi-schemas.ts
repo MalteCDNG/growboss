@@ -1027,3 +1027,14 @@ export const openApiSchemas: Record<string, SchemaObject> = {
     ['type'],
   ),
 };
+
+openApiSchemas.PlantProfileUpdate = {
+  type: 'object',
+  additionalProperties: false,
+  properties: Object.fromEntries(
+    Object.entries(openApiSchemas.PlantProfile!.properties ?? {}).filter(
+      ([key]) => key !== 'key' && key !== 'canDelete',
+    ),
+  ),
+  required: ['name', 'irrigation'],
+};

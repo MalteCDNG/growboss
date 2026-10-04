@@ -10,20 +10,21 @@ import { QueryState } from './common';
 
 export function OnboardingGate({ children }: { children: React.ReactNode }) {
   const path = usePathname();
+  const accessibleDuringSetup = path === '/onboarding' || path === '/profiles';
   const router = useRouter();
   const state = useQuery({
     queryKey: ['onboarding'],
     queryFn: () => api<OnboardingState>('/onboarding'),
-    enabled: path !== '/onboarding',
+    enabled: !accessibleDuringSetup,
     retry: false,
     staleTime: Infinity,
     refetchInterval: false,
   });
   useEffect(() => {
-    if (path !== '/onboarding' && state.data?.completed === false) router.replace('/onboarding');
-  }, [path, router, state.data?.completed]);
+    if (!accessibleDuringSetup && state.data?.completed === false) router.replace('/onboarding');
+  }, [accessibleDuringSetup, router, state.data?.completed]);
 
-  if (path === '/onboarding' || state.data?.completed === true) return children;
+  if (accessibleDuringSetup || state.data?.completed === true) return children;
   return (
     <Box sx={{ maxWidth: 720, mx: 'auto' }}>
       <QueryState

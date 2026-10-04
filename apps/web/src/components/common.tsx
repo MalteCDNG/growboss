@@ -27,15 +27,7 @@ export function StatusChip({ status }: { status: NodeStatus }) {
   const config = statuses[status];
   return <Chip label={config.label} color={config.color} size="small" variant="outlined" />;
 }
-export function PageTitle({
-  title,
-  description,
-  action,
-}: {
-  title: string;
-  description: string;
-  action?: React.ReactNode;
-}) {
+export function PageTitle({ title, action }: { title: string; action?: React.ReactNode }) {
   return (
     <Stack
       direction={{ xs: 'column', sm: 'row' }}
@@ -47,9 +39,6 @@ export function PageTitle({
       <Box>
         <Typography variant="h4" component="h1">
           {title}
-        </Typography>
-        <Typography color="text.secondary" variant="body2" sx={{ mt: 1 }}>
-          {description}
         </Typography>
       </Box>
       {action}
@@ -67,7 +56,7 @@ export function QueryState({
 }) {
   if (loading)
     return (
-      <Stack alignItems="center" py={8}>
+      <Stack className="gb-reveal" alignItems="center" py={8}>
         <CircularProgress size={28} />
         <Typography color="text.secondary" sx={{ mt: 2 }}>
           Daten werden geladen…
@@ -103,7 +92,7 @@ export function Metric({
   icon?: React.ReactNode;
 }) {
   return (
-    <Card>
+    <Card className="gb-reveal">
       <CardContent sx={{ p: 2.5 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center">
           <Typography variant="body2" color="text.secondary">
@@ -133,7 +122,7 @@ export function Empty({
   action?: React.ReactNode;
 }) {
   return (
-    <Card>
+    <Card className="gb-reveal">
       <CardContent sx={{ textAlign: 'center', py: 6 }}>
         <Typography variant="h6">{title}</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1, mb: 2 }}>

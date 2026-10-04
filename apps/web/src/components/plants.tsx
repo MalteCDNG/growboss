@@ -5,19 +5,22 @@ import { useQuery } from '@tanstack/react-query';
 import { Add } from '@mui/icons-material';
 import { Box, Button } from '@mui/material';
 import { api } from '@/lib/api';
-import type { Plant } from '@/lib/types';
+import type { Plant, Settings } from '@/lib/types';
 import { Empty, PageTitle, QueryState } from './common';
 import { PlantCard } from './plant-card';
 import { PlantEditor } from './plant-editor';
+import { motion } from './motion';
 
 export function Plants() {
   const [open, setOpen] = useState(false);
   const plants = useQuery({ queryKey: ['plants'], queryFn: () => api<Plant[]>('/plants') });
+  const settings = useQuery({ queryKey: ['settings'], queryFn: () => api<Settings>('/settings') });
+  const threshold = settings.data?.safety.sensorFreshnessSeconds;
+  const freshnessSeconds = typeof threshold === 'number' && threshold > 0 ? threshold : undefined;
   return (
     <>
       <PageTitle
         title="Deine Pflanzen"
-        description="Jede Pflanze hat ihren Platz, ihre Messwerte und ihre eigenen Regeln."
         action={
           <Button startIcon={<Add />} variant="contained" onClick={() => setOpen(true)}>
             Pflanze anlegen
@@ -36,12 +39,29 @@ export function Plants() {
           <Box
             sx={{
               display: 'grid',
-              gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', xl: 'repeat(3, 1fr)' },
-              gap: 2,
+              gridTemplateColumns: {
+                xs: 'minmax(0, 1fr)',
+                sm: 'repeat(2, minmax(0, 1fr))',
+                lg: 'repeat(3, minmax(0, 1fr))',
+              },
+              gap: 2.5,
             }}
           >
-            {plants.data.map((plant) => (
-              <PlantCard key={plant.id} plant={plant} />
+            {plants.data.map((plant, index) => (
+              <Box
+                key={plant.id}
+                className="gb-reveal"
+                style={{ animationDelay: motion.stagger(index) }}
+              >
+                <PlantCard
+                  plant={plant}
+                  profile={settings.data?.profiles.find(
+                    (profile) => profile.key === plant.profileKey,
+                  )}
+                  freshnessSeconds={freshnessSeconds}
+                  priority={index < 3}
+                />
+              </Box>
             ))}
           </Box>
         ) : (

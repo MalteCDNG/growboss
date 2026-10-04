@@ -1,9 +1,5 @@
 'use client';
 
-import { useState } from 'react';
-import { Add } from '@mui/icons-material';
-import { ProfileDelete } from './profile-delete';
-import { ProfileEditor } from './profile-editor';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { Box, Button, Card, CardContent, Divider, Stack, Typography } from '@mui/material';
@@ -71,13 +67,11 @@ function ConfigCard({ title, values }: { title: string; values: Record<string, u
   );
 }
 export function SettingsView() {
-  const [creatingProfile, setCreatingProfile] = useState(false);
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api<Settings>('/settings') });
   return (
     <>
       <PageTitle
         title="Einstellungen"
-        description="Container-Status, Sicherheitsgrenzen und Pflanzenprofile."
         action={
           <Button component={Link} href="/onboarding" variant="outlined">
             Einrichtung öffnen
@@ -102,59 +96,6 @@ export function SettingsView() {
         <ContainerUptime />
         {settings.data && <ConfigCard title="Sicherheitsgrenzen" values={settings.data.safety} />}
       </Box>
-      {settings.data && (
-        <>
-          <Stack
-            direction="row"
-            alignItems="center"
-            justifyContent="space-between"
-            mt={4}
-            mb={2}
-            gap={1}
-          >
-            <Typography variant="h6">Pflanzenprofile</Typography>
-            <Button startIcon={<Add />} onClick={() => setCreatingProfile(true)}>
-              Profil anlegen
-            </Button>
-          </Stack>
-          {creatingProfile && (
-            <ProfileEditor
-              profiles={settings.data.profiles}
-              onClose={() => setCreatingProfile(false)}
-            />
-          )}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
-            {settings.data.profiles.map((profile) => (
-              <Card key={profile.key}>
-                <CardContent sx={{ p: 3 }}>
-                  <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
-                    <Typography variant="h6">{profile.name}</Typography>
-                    <ProfileDelete profile={profile} />
-                  </Stack>
-                  <Typography variant="caption" color="text.secondary">
-                    {profile.key}
-                  </Typography>
-                  <Stack gap={1} mt={2}>
-                    <Typography variant="body2">
-                      Bodenfeuchte: {profile.irrigation.moisture.targetMin}–
-                      {profile.irrigation.moisture.targetMax} %
-                    </Typography>
-                    <Typography variant="body2">
-                      Maximal {profile.irrigation.limits.maxPerCycleMl} ml pro Vorgang
-                    </Typography>
-                    <Typography variant="body2">
-                      Mindestens {profile.irrigation.limits.minimumIntervalMinutes} Minuten Pause
-                    </Typography>
-                    <Typography variant="body2">
-                      Tageslimit: {profile.irrigation.limits.maxPerDayMl} ml
-                    </Typography>
-                  </Stack>
-                </CardContent>
-              </Card>
-            ))}
-          </Box>
-        </>
-      )}
     </>
   );
 }

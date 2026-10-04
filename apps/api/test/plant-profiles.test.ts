@@ -25,6 +25,21 @@ function fixture() {
     $transaction: transaction,
     $queryRaw: vi.fn(),
     plantProfile: {
+      upsert: vi.fn(
+        async ({
+          create,
+          update,
+          where,
+        }: {
+          create: { key: string; definition: unknown };
+          update: { definition: unknown };
+          where: { key: string };
+        }) => {
+          const definition = store.has(where.key) ? update.definition : create.definition;
+          store.set(where.key, definition);
+          return { key: where.key, definition, archivedAt: null };
+        },
+      ),
       findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
         store.has(where.key)
           ? {
@@ -70,6 +85,55 @@ function fixture() {
   return { db, service, emit };
 }
 describe('Dauerhafte Pflanzenprofile', () => {
+  it('bearbeitet eigene und Standardprofile dauerhaft, ohne Schlüssel oder Löschschutz zu verlieren', async () => {
+    const f = fixture();
+    await f.service.createProfile(profile);
+    const { key, ...definition } = profile;
+    const changed = { ...definition, name: 'Basilikum angepasst' };
+    await expect(f.service.updateProfile(key, changed)).resolves.toEqual({ key, ...changed });
+    expect(await resolvePlantProfile(f.db as unknown as PrismaService, key)).toEqual({
+      key,
+      ...changed,
+    });
+    await f.service.updateProfile('tomato', changed);
+    const listed = (await f.service.settings()).profiles;
+    expect(listed.filter((item) => item.key === 'tomato')).toEqual([
+      { key: 'tomato', ...changed, canDelete: false },
+    ]);
+    expect(await resolvePlantProfile(f.db as unknown as PrismaService, 'tomato')).toEqual({
+      key: 'tomato',
+      ...changed,
+    });
+    await expect(f.service.deleteProfile('tomato')).rejects.toMatchObject({
+      code: 'PROFILE_PROTECTED',
+    });
+    expect(f.emit).toHaveBeenCalledWith('profile.updated', { key: 'tomato', ...changed });
+  });
+  it('weist Schlüsseländerungen, ungültige Werte und Bearbeitung fehlender oder archivierter Profile ab', async () => {
+    const f = fixture();
+    const { key, ...definition } = profile;
+    await expect(f.service.updateProfile('tomato', profile)).rejects.toHaveProperty(
+      'name',
+      'ZodError',
+    );
+    await expect(
+      f.service.updateProfile('tomato', {
+        ...definition,
+        irrigation: { ...definition.irrigation, moisture: { targetMin: 90, targetMax: 20 } },
+      }),
+    ).rejects.toHaveProperty('name', 'ZodError');
+    await expect(f.service.updateProfile('missing', definition)).rejects.toMatchObject({
+      code: 'PROFILE_NOT_FOUND',
+      status: 404,
+    });
+    await f.service.createProfile(profile);
+    await f.service.deleteProfile(key);
+    await expect(f.service.updateProfile(key, definition)).rejects.toMatchObject({
+      code: 'PROFILE_NOT_FOUND',
+      status: 404,
+    });
+    expect(f.db.plantProfile.upsert).not.toHaveBeenCalled();
+  });
   it('speichert ein Profil und liest es ohne Prozesscache wieder für Einstellungen und Sicherheit', async () => {
     const f = fixture();
     await expect(f.service.createProfile(profile)).resolves.toEqual(profile);

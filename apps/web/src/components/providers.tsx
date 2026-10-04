@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { AppRouterCacheProvider } from '@mui/material-nextjs/v15-appRouter';
-import { createTheme, CssBaseline, ThemeProvider } from '@mui/material';
+import { createTheme, CssBaseline, ThemeProvider, useMediaQuery } from '@mui/material';
+import { motion } from './motion';
 
 function LiveUpdates() {
   const queryClient = useQueryClient();
@@ -27,7 +28,7 @@ function LiveUpdates() {
         return;
       const type = event.type;
       const families = type.startsWith('profile.')
-        ? ['settings']
+        ? ['settings', 'plants', 'plant', 'automation']
         : type === 'telemetry'
           ? ['plants', 'plant', 'readings']
           : ['node.status', 'node.updated', 'node.deleted'].includes(type)
@@ -69,6 +70,7 @@ function LiveUpdates() {
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const [client] = useState(
     () =>
       new QueryClient({
@@ -78,6 +80,22 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const theme = useMemo(
     () =>
       createTheme({
+        transitions: {
+          easing: { easeInOut: motion.ease, easeOut: motion.ease },
+          ...(reducedMotion
+            ? {
+                duration: {
+                  shortest: 0,
+                  shorter: 0,
+                  short: 0,
+                  standard: 0,
+                  complex: 0,
+                  enteringScreen: 0,
+                  leavingScreen: 0,
+                },
+              }
+            : {}),
+        },
         palette: {
           primary: { main: '#0c4c36', light: '#3c765c', dark: '#083d2b' },
           secondary: { main: '#657955' },
@@ -105,20 +123,66 @@ export function Providers({ children }: { children: React.ReactNode }) {
           },
           MuiButton: {
             defaultProps: { disableElevation: true },
-            styleOverrides: { root: { borderRadius: 6, padding: '8px 14px', minHeight: 44 } },
+            styleOverrides: {
+              root: {
+                borderRadius: 6,
+                padding: '8px 14px',
+                minHeight: 44,
+                transition: `background-color 180ms ease, border-color 180ms ease, box-shadow 220ms ease, transform 220ms ${motion.ease}`,
+                '@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)':
+                  {
+                    '&:hover': { transform: 'translateY(-1px)' },
+                    '&:active': { transform: 'translateY(0) scale(0.98)' },
+                  },
+              },
+            },
           },
           MuiCard: {
             defaultProps: { elevation: 0 },
             styleOverrides: { root: { border: '1px solid #e2e9e3' } },
           },
           MuiPaper: { styleOverrides: { root: { backgroundImage: 'none' } } },
-          MuiIconButton: { styleOverrides: { root: { minWidth: 44, minHeight: 44 } } },
+          MuiIconButton: {
+            styleOverrides: {
+              root: {
+                minWidth: 44,
+                minHeight: 44,
+                transition: `background-color 180ms ease, transform 200ms ${motion.ease}`,
+                '@media (prefers-reduced-motion: no-preference)': {
+                  '&:active': { transform: 'scale(0.94)' },
+                },
+              },
+            },
+          },
           MuiTextField: { defaultProps: { size: 'small', fullWidth: true } },
           MuiTypography: { styleOverrides: { root: { overflowWrap: 'anywhere' } } },
-          MuiChip: { styleOverrides: { root: { fontWeight: 600 } } },
+          MuiChip: {
+            styleOverrides: {
+              root: {
+                fontWeight: 600,
+                transition:
+                  'color 200ms ease, border-color 200ms ease, background-color 200ms ease',
+              },
+            },
+          },
+          MuiDialog: {
+            defaultProps: { transitionDuration: reducedMotion ? 0 : { enter: 320, exit: 180 } },
+            styleOverrides: { paper: { animation: `gb-dialog 320ms ${motion.ease} both` } },
+          },
+          MuiDrawer: {
+            defaultProps: { transitionDuration: reducedMotion ? 0 : { enter: 340, exit: 220 } },
+          },
+          MuiAlert: {
+            styleOverrides: { root: { animation: `gb-reveal 300ms ${motion.ease} both` } },
+          },
+          MuiLinearProgress: {
+            styleOverrides: {
+              bar: { transition: `transform 420ms ${motion.ease}, background-color 200ms ease` },
+            },
+          },
         },
       }),
-    [],
+    [reducedMotion],
   );
   return (
     <AppRouterCacheProvider>

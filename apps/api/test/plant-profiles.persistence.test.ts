@@ -96,6 +96,23 @@ databaseTests('Pflanzenprofile in isoliertem PostgreSQL-Schema', () => {
     ).rejects.toMatchObject({ code: 'PROFILE_NOT_FOUND' });
     expect(await restarted.plantProfile.count()).toBe(1);
   });
+  it('erhält bearbeitete Standardprofile nach einem neuen Datenbankclient', async () => {
+    const { key: _key, ...definition } = profile;
+    await service(restarted).updateProfile('tomato', definition);
+    const nextClient = new PrismaClient({ datasourceUrl: url });
+    try {
+      expect(await resolvePlantProfile(nextClient as PrismaService, 'tomato')).toEqual({
+        key: 'tomato',
+        ...definition,
+      });
+      const profiles = (await service(nextClient).settings()).profiles.filter(
+        (item) => item.key === 'tomato',
+      );
+      expect(profiles).toEqual([{ key: 'tomato', ...definition, canDelete: false }]);
+    } finally {
+      await nextClient.$disconnect();
+    }
+  });
   it('serialisiert Profilarchivierung gegen eine parallele Pflanzenzuordnung', async () => {
     const race = { ...profile, key: 'qa-race' };
     await service(restarted).createProfile(race);

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dashboard } from '@/components/dashboard';
 import type { Plant } from '@growboss/contracts';
@@ -28,9 +29,11 @@ function mockPlants(plants: Plant[]) {
       async (path: string) =>
         new Response(
           JSON.stringify(
-            path === '/api/plants'
-              ? plants
-              : { ...settings, safety: { sensorFreshnessSeconds: 60 } },
+            path === '/api/nodes'
+              ? [node]
+              : path === '/api/plants'
+                ? plants
+                : { ...settings, safety: { sensorFreshnessSeconds: 60 } },
           ),
         ),
     ),
@@ -127,5 +130,44 @@ describe('Dashboard', () => {
       await screen.findByText('Der Growboss-Controller ist derzeit nicht erreichbar.'),
     ).toBeVisible();
     expect(screen.queryByText('Tomate #1')).not.toBeInTheDocument();
+  });
+  it('zeigt den Profil-Zielbereich und verlinkt bei aktueller Trockenheit die betroffene Pflanze', async () => {
+    mockPlants([{ ...plant, latestReadings: [{ ...plant.latestReadings[0], value: 24 }] }]);
+    renderDashboard();
+    expect(await screen.findByText('Tomate #1: Boden zu trocken')).toBeVisible();
+    expect(screen.getByText('Ziel 40–65 %')).toBeVisible();
+    expect(screen.getByRole('meter', { name: 'Tomate #1: Bodenfeuchte' })).toHaveAttribute(
+      'aria-valuenow',
+      '24',
+    );
+    expect(screen.getByRole('link', { name: 'Pflanze ansehen' })).toHaveAttribute(
+      'href',
+      `/plants/${plant.id}`,
+    );
+    expect(screen.getByRole('img', { name: 'Beispielbild einer Tomatenpflanze' })).toBeVisible();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+  it('leitet aus einem alten niedrigen Messwert keinen aktuellen Bewässerungsbedarf ab', async () => {
+    mockPlants([
+      {
+        ...plant,
+        latestReadings: [
+          { ...plant.latestReadings[0], value: 24, timestamp: '2026-10-01T13:19:00.000Z' },
+        ],
+      },
+    ]);
+    renderDashboard();
+    expect(await screen.findByText('Veraltet ·', { exact: false })).toBeVisible();
+    expect(screen.queryByText('Zu trocken')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Pflanze ansehen' })).not.toBeInTheDocument();
+  });
+  it('öffnet die Pflanzenanlage direkt aus der Übersicht', async () => {
+    mockPlants([]);
+    renderDashboard();
+    await screen.findByText('Noch keine Pflanzen');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Pflanze hinzufügen' }));
+    expect(await screen.findByRole('dialog', { name: 'Pflanze anlegen' })).toBeVisible();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Abbrechen' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

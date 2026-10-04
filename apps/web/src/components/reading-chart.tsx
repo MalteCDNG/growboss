@@ -97,6 +97,8 @@ export function ReadingChart({
         {readings.data &&
           (readings.data.length ? (
             <Box
+              key={`${measurement}-${hours}`}
+              className="gb-reveal"
               sx={{ height: { xs: 230, sm: 280 }, minWidth: 0 }}
               role="img"
               aria-label={`${config.label}: Verlauf der letzten ${hours} Stunden mit ${readings.data.length} Messpunkten`}
