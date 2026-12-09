@@ -68,19 +68,18 @@ def build_id(value: str) -> str:
     return value
 
 
-def validate_request(value) -> dict:
-    value = object_fields(value, {"id", "board", "nodeKey", "displayName", "wifi", "mqtt", "hardware"})
-    build_id(value["id"])
-    require(value["board"] in PIN_POLICY)
-    require(isinstance(value["nodeKey"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value["nodeKey"]) is not None)
-    display_name = text(value["displayName"], 1, 480)
-    # Match the API's 120 UTF-16 code units while accepting their UTF-8 encoding.
-    require(len(display_name.encode("utf-16-le")) // 2 <= 120)
-    wifi = object_fields(value["wifi"], {"ssid", "password"})
+def validate_wifi(value) -> None:
+    wifi = object_fields(value, {"ssid", "password"})
     text(wifi["ssid"], 1, 32)
     password = text(wifi["password"], 0, 64)
-    require(not password or 8 <= len(password.encode("utf-8")) <= 63 or re.fullmatch(r"[0-9a-fA-F]{64}", password) is not None)
-    mqtt = object_fields(value["mqtt"], {"host", "port", "username", "password"})
+    if password:
+        passphrase_length = len(password.encode("utf-8"))
+        hex_key = re.fullmatch(r"[0-9a-fA-F]{64}", password)
+        require(8 <= passphrase_length <= 63 or hex_key is not None)
+
+
+def validate_mqtt(value, node_key: str) -> None:
+    mqtt = object_fields(value, {"host", "port", "username", "password"})
     host = text(mqtt["host"], 1, 253)
     require(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", host) is not None)
     if re.fullmatch(r"[0-9.]+", host):
@@ -89,22 +88,28 @@ def validate_request(value) -> dict:
         except ValueError:
             raise ValidationError("Ungültiger Brokerhost.") from None
     else:
-        require(all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in host.split(".")))
+        for label in host.split("."):
+            require(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) is not None)
     integer(mqtt["port"], 1, 65535)
-    require(mqtt["username"] == value["nodeKey"])
+    require(mqtt["username"] == node_key)
     text(mqtt["password"], 1, 256)
-    hardware = object_fields(value["hardware"], {"soil", "tank", "pump", "light"})
-    pins = set()
-    for name, fields in {
+
+
+def validate_hardware(value, board: str) -> None:
+    component_fields = {
         "soil": {"enabled", "pin", "dryRaw", "wetRaw"},
         "tank": {"enabled", "pin", "emptyRaw", "fullRaw"},
         "pump": {"enabled", "pin", "activeHigh", "flowMlPerSecond"},
         "light": {"enabled", "pin", "activeHigh"},
-    }.items():
+    }
+    hardware = object_fields(value, set(component_fields))
+    used_pins = set()
+    for name, fields in component_fields.items():
         component = object_fields(hardware[name], fields)
         require(type(component["enabled"]) is bool)
-        integer(component["pin"], 0, 48)
-        if name in {"soil", "tank"}:
+        pin = integer(component["pin"], 0, 48)
+        is_sensor = name in {"soil", "tank"}
+        if is_sensor:
             first, second = ("dryRaw", "wetRaw") if name == "soil" else ("emptyRaw", "fullRaw")
             integer(component[first], 0, 4095)
             integer(component[second], 0, 4095)
@@ -115,16 +120,37 @@ def validate_request(value) -> dict:
             flow = component["flowMlPerSecond"]
             require(type(flow) in {int, float} and math.isfinite(flow) and 0 < flow <= 100)
         if component["enabled"]:
-            policy = "sensor" if name in {"soil", "tank"} else "output"
-            require(component["pin"] in PIN_POLICY[value["board"]][policy] and component["pin"] not in pins)
-            pins.add(component["pin"])
+            allowed_pins = PIN_POLICY[board]["sensor" if is_sensor else "output"]
+            require(pin in allowed_pins and pin not in used_pins)
+            used_pins.add(pin)
     require(not hardware["pump"]["enabled"] or hardware["tank"]["enabled"])
+
+
+def validate_request(value) -> dict:
+    value = object_fields(value, {"id", "board", "nodeKey", "displayName", "wifi", "mqtt", "hardware"})
+    build_id(value["id"])
+    board = value["board"]
+    require(board in PIN_POLICY)
+    node_key = value["nodeKey"]
+    require(isinstance(node_key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", node_key) is not None)
+    display_name = text(value["displayName"], 1, 480)
+    # Match the API's 120 UTF-16 code units while accepting their UTF-8 encoding.
+    require(len(display_name.encode("utf-16-le")) // 2 <= 120)
+    validate_wifi(value["wifi"])
+    validate_mqtt(value["mqtt"], node_key)
+    validate_hardware(value["hardware"], board)
     return value
 
 
 def c_string(value: str) -> str:
     """Fixed-width octal escapes also prevent injection and hex escape concatenation."""
-    return '"' + "".join(chr(byte) if 32 <= byte <= 126 and byte not in {34, 92} else f"\\{byte:03o}" for byte in value.encode("utf-8")) + '"'
+    escaped = []
+    for byte in value.encode("utf-8"):
+        if 32 <= byte <= 126 and byte not in {34, 92}:
+            escaped.append(chr(byte))
+        else:
+            escaped.append(f"\\{byte:03o}")
+    return '"' + "".join(escaped) + '"'
 
 
 def configuration_header(request: dict) -> str:
@@ -136,11 +162,16 @@ def configuration_header(request: dict) -> str:
     }
     for component, fields in request["hardware"].items():
         for field, value in fields.items():
-            values[f"GB_{component.upper()}_{re.sub(r'(?<!^)(?=[A-Z])', '_', field).upper()}"] = value
-    return "#pragma once\n" + "\n".join(
-        f"#define {key} {c_string(value) if isinstance(value, str) else int(value) if type(value) is bool else value}"
-        for key, value in values.items()
-    ) + "\n"
+            field_name = re.sub(r"(?<!^)(?=[A-Z])", "_", field).upper()
+            values[f"GB_{component.upper()}_{field_name}"] = value
+    lines = ["#pragma once"]
+    for key, value in values.items():
+        if isinstance(value, str):
+            value = c_string(value)
+        elif type(value) is bool:
+            value = int(value)
+        lines.append(f"#define {key} {value}")
+    return "\n".join(lines) + "\n"
 
 
 def compile_command(command: list[str], directory: Path) -> None:

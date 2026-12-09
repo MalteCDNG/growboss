@@ -19,6 +19,7 @@ import {
 } from '@mui/material';
 import { WaterDropOutlined } from '@mui/icons-material';
 import { api, json } from '@/lib/api';
+import { activeIrrigation, isIrrigationActive } from '@/lib/irrigation';
 import type { Irrigation, Plant, Settings } from '@/lib/types';
 
 export function IrrigationControl({ plant }: { plant: Plant }) {
@@ -27,9 +28,7 @@ export function IrrigationControl({ plant }: { plant: Plant }) {
   const [confirm, setConfirm] = useState(false);
   const [validation, setValidation] = useState('');
   const initialEvent =
-    plant.lastIrrigation && ['PENDING', 'SENT'].includes(plant.lastIrrigation.status)
-      ? plant.lastIrrigation
-      : null;
+    plant.lastIrrigation && isIrrigationActive(plant.lastIrrigation) ? plant.lastIrrigation : null;
   const [trackedId, setTrackedId] = useState<string | null>(initialEvent?.id ?? null);
   const [submitted, setSubmitted] = useState<Irrigation | null>(initialEvent);
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api<Settings>('/settings') });
@@ -41,23 +40,15 @@ export function IrrigationControl({ plant }: { plant: Plant }) {
     refetchInterval: (query) => {
       const tracked =
         query.state.data?.find((item) => item.id === trackedId) ?? submitted ?? initialEvent;
-      return query.state.data?.some((item) => ['PENDING', 'SENT'].includes(item.status)) ||
-        (tracked && ['PENDING', 'SENT'].includes(tracked.status))
+      return query.state.data?.some(isIrrigationActive) || (tracked && isIrrigationActive(tracked))
         ? 1000
         : 30_000;
     },
   });
-  const pending =
-    history.data?.find((item) => ['PENDING', 'SENT'].includes(item.status)) ??
-    (initialEvent &&
-    !history.data?.some(
-      (item) => item.id === initialEvent.id && !['PENDING', 'SENT'].includes(item.status),
-    )
-      ? initialEvent
-      : null);
+  const pending = activeIrrigation(history.data, initialEvent);
   const event =
     pending ?? history.data?.find((item) => item.id === trackedId) ?? submitted ?? initialEvent;
-  const active = event && ['PENDING', 'SENT'].includes(event.status);
+  const active = event && isIrrigationActive(event);
   const terminal = event && !active;
   const online = plant.node?.status === 'ONLINE';
   const mutation = useMutation({

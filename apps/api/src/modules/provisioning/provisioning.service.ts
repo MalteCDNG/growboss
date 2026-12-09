@@ -9,6 +9,7 @@ import {
 } from '@growboss/contracts';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../../infrastructure/prisma.service';
+import { findNodeForUpdate } from '../../infrastructure/node-lock';
 import { RealtimeService } from '../../infrastructure/realtime.service';
 import { StructuredLogger } from '../../common/logging';
 import { ConfigService } from '../../infrastructure/config.service';
@@ -89,9 +90,7 @@ export class ProvisioningService implements OnModuleInit, OnModuleDestroy {
   async updateNode(id: string, input: unknown) {
     const value = nodeUpdateSchema.parse(input);
     await this.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))::text`;
-      await tx.$queryRaw`SELECT id FROM "Node" WHERE id=${id}::uuid FOR UPDATE`;
-      const node = await tx.node.findUnique({ where: { id } });
+      const node = await findNodeForUpdate(tx, id);
       if (!node || node.archivedAt)
         throw new DomainError('NODE_NOT_FOUND', 'The node was not found.', 404);
       await tx.node.update({ where: { id }, data: value });
@@ -145,9 +144,7 @@ export class ProvisioningService implements OnModuleInit, OnModuleDestroy {
         return { build: prior, created: false };
       }
       if (nodeId) {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${nodeId}))::text`;
-        await tx.$queryRaw`SELECT id FROM "Node" WHERE id=${nodeId}::uuid FOR UPDATE`;
-        const node = await tx.node.findUnique({ where: { id: nodeId } });
+        const node = await findNodeForUpdate(tx, nodeId);
         if (!node || node.archivedAt)
           throw new DomainError('NODE_NOT_FOUND', 'The node was not found.', 404);
       }
@@ -262,9 +259,7 @@ export class ProvisioningService implements OnModuleInit, OnModuleDestroy {
     let revocation: CredentialRevocation | null = null;
     try {
       await this.db.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))::text`;
-        await tx.$queryRaw`SELECT id FROM "Node" WHERE id=${id}::uuid FOR UPDATE`;
-        const node = await tx.node.findUnique({ where: { id } });
+        const node = await findNodeForUpdate(tx, id);
         if (!node) throw new DomainError('NODE_NOT_FOUND', 'The node was not found.', 404);
         if (
           !(await tx.firmwareBuild.findFirst({ where: { nodeId: id, requestKind: 'PROVISION' } }))

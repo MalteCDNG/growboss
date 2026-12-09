@@ -7,19 +7,43 @@ import { Add, ArrowForward, Circle, SpaOutlined } from '@mui/icons-material';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import { api } from '@/lib/api';
 import { latest } from '@/lib/readings';
-import { measurementAge, moistureAttention, readingIsStale } from '@/lib/plant-presentation';
+import {
+  measurementAge,
+  moistureAttention,
+  readingIsStale,
+  sensorFreshnessSeconds,
+} from '@/lib/plant-presentation';
 import type { Plant, Settings } from '@/lib/types';
 import { QueryState } from './common';
-import { PlantCard } from './plant-card';
+import { PlantGrid } from './plant-grid';
 import { PlantEditor } from './plant-editor';
-import { motion } from './motion';
+
+function summarizeReadings(plants: Plant[], freshnessSeconds: number | undefined) {
+  let current = plants.length > 0 && freshnessSeconds !== undefined;
+  let oldestTimestamp: string | null = null;
+
+  for (const plant of plants) {
+    if (plant.node?.status !== 'ONLINE') current = false;
+    for (const measurement of ['soil_moisture', 'temperature']) {
+      const reading = latest(plant, measurement);
+      if (!reading) {
+        current = false;
+        continue;
+      }
+      if (readingIsStale(reading, freshnessSeconds)) current = false;
+      if (oldestTimestamp === null || reading.timestamp < oldestTimestamp) {
+        oldestTimestamp = reading.timestamp;
+      }
+    }
+  }
+  return { current, oldestTimestamp };
+}
 
 export function Dashboard() {
   const [editorOpen, setEditorOpen] = useState(false);
   const plants = useQuery({ queryKey: ['plants'], queryFn: () => api<Plant[]>('/plants') });
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api<Settings>('/settings') });
-  const threshold = settings.data?.safety.sensorFreshnessSeconds;
-  const freshnessSeconds = typeof threshold === 'number' && threshold > 0 ? threshold : undefined;
+  const freshnessSeconds = sensorFreshnessSeconds(settings.data);
   const profileFor = (plant: Plant) =>
     settings.data?.profiles.find((profile) => profile.key === plant.profileKey);
   const attention =
@@ -27,25 +51,7 @@ export function Dashboard() {
       const status = moistureAttention(plant, profileFor(plant), freshnessSeconds);
       return status ? [{ plant, status }] : [];
     }) ?? [];
-  const readings =
-    plants.data?.flatMap((plant) =>
-      ['soil_moisture', 'temperature'].flatMap((measurement) => {
-        const reading = latest(plant, measurement);
-        return reading ? [reading] : [];
-      }),
-    ) ?? [];
-  const oldestTimestamp = readings.length
-    ? readings.reduce(
-        (oldest, reading) => (reading.timestamp < oldest ? reading.timestamp : oldest),
-        readings[0].timestamp,
-      )
-    : null;
-  const current =
-    freshnessSeconds !== undefined &&
-    Boolean(plants.data?.length) &&
-    plants.data!.every((plant) => plant.node?.status === 'ONLINE') &&
-    readings.length === plants.data!.length * 2 &&
-    readings.every((reading) => !readingIsStale(reading, freshnessSeconds));
+  const { current, oldestTimestamp } = summarizeReadings(plants.data ?? [], freshnessSeconds);
 
   return (
     <>
@@ -127,32 +133,11 @@ export function Dashboard() {
               </Button>
             </Box>
           )}
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: {
-                xs: 'minmax(0, 1fr)',
-                sm: 'repeat(2, minmax(0, 1fr))',
-                lg: 'repeat(3, minmax(0, 1fr))',
-              },
-              gap: 2.5,
-            }}
-          >
-            {plants.data.map((plant, index) => (
-              <Box
-                key={plant.id}
-                className="gb-reveal"
-                style={{ animationDelay: motion.stagger(index) }}
-              >
-                <PlantCard
-                  plant={plant}
-                  profile={profileFor(plant)}
-                  freshnessSeconds={freshnessSeconds}
-                  priority={index < 3}
-                />
-              </Box>
-            ))}
-          </Box>
+          <PlantGrid
+            plants={plants.data}
+            profiles={settings.data?.profiles}
+            freshnessSeconds={freshnessSeconds}
+          />
           <Stack direction="row" justifyContent="flex-end" alignItems="center" gap={1} mt={2}>
             <Circle
               aria-hidden

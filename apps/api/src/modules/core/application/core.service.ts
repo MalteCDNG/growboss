@@ -16,6 +16,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { PrismaService } from '../../../infrastructure/prisma.service';
+import { findNodeForUpdate } from '../../../infrastructure/node-lock';
 import { ConfigService } from '../../../infrastructure/config.service';
 import { RealtimeService } from '../../../infrastructure/realtime.service';
 import { DomainError, isNodeOnline } from '../../irrigation/domain/safety';
@@ -44,16 +45,10 @@ export class CoreService {
       new Date(),
       this.config.value.nodeOfflineSeconds,
     );
-    return {
-      ...node,
-      status: online
-        ? 'ONLINE'
-        : node.status === 'DEGRADED'
-          ? 'DEGRADED'
-          : node.lastSeenAt
-            ? 'OFFLINE'
-            : 'UNKNOWN',
-    };
+    let status = node.lastSeenAt ? 'OFFLINE' : 'UNKNOWN';
+    if (online) status = 'ONLINE';
+    else if (node.status === 'DEGRADED') status = 'DEGRADED';
+    return { ...node, status };
   }
   async listPlants() {
     const plants = await this.db.plant.findMany({
@@ -95,9 +90,7 @@ export class CoreService {
     const plant = await this.db.$transaction(async (tx) => {
       await lockAssignableProfile(tx, value.profileKey);
       if (value.nodeId) {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${value.nodeId}))::text`;
-        await tx.$queryRaw`SELECT id FROM "Node" WHERE id=${value.nodeId}::uuid FOR UPDATE`;
-        const node = await tx.node.findUnique({ where: { id: value.nodeId } });
+        const node = await findNodeForUpdate(tx, value.nodeId);
         if (!node || node.archivedAt)
           throw new DomainError('NODE_NOT_FOUND', 'The node was not found.', 404);
       }
@@ -124,9 +117,7 @@ export class CoreService {
         ),
       ].sort();
       for (const nodeId of nodeIds) {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${nodeId}))::text`;
-        await tx.$queryRaw`SELECT id FROM "Node" WHERE id=${nodeId}::uuid FOR UPDATE`;
-        const node = await tx.node.findUnique({ where: { id: nodeId } });
+        const node = await findNodeForUpdate(tx, nodeId);
         if (!node || node.archivedAt)
           throw new DomainError('NODE_NOT_FOUND', 'The node was not found.', 404);
       }
@@ -177,18 +168,17 @@ export class CoreService {
     this.realtime.emit('plant.deleted', { id }, { plantId: id });
   }
   async listNodes() {
-    return (
-      await this.db.node.findMany({
-        where: { archivedAt: null },
-        include: {
-          devices: true,
-          plant: { where: { archivedAt: null }, select: { id: true, name: true } },
-          lightState: true,
-        },
-        orderBy: { nodeKey: 'asc' },
-        take: 200,
-      })
-    ).map((node) => this.projectNode(node));
+    const nodes = await this.db.node.findMany({
+      where: { archivedAt: null },
+      include: {
+        devices: true,
+        plant: { where: { archivedAt: null }, select: { id: true, name: true } },
+        lightState: true,
+      },
+      orderBy: { nodeKey: 'asc' },
+      take: 200,
+    });
+    return nodes.map((node) => this.projectNode(node));
   }
   async getNode(id: string) {
     const node = await this.db.node.findUnique({

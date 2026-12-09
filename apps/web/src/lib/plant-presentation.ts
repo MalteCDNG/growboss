@@ -1,5 +1,10 @@
 import { latest } from './readings';
-import type { Plant, Profile, Reading } from './types';
+import type { Plant, Profile, Reading, Settings } from './types';
+
+export function sensorFreshnessSeconds(settings: Settings | undefined) {
+  const threshold = settings?.safety.sensorFreshnessSeconds;
+  return typeof threshold === 'number' && threshold > 0 ? threshold : undefined;
+}
 
 export function plantImage(plant: Plant) {
   const species = plant.species.toLocaleLowerCase('de-DE');

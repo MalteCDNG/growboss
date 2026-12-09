@@ -4,12 +4,15 @@ import {
   parseTopic,
   statusSchema,
   telemetrySchema,
-  Telemetry,
+  type Telemetry,
+  type TopicKind,
+  type NodeStatus,
   topicSubscriptions,
   nodeHardwareSchema,
 } from '@growboss/contracts';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/prisma.service';
+import { findNodeForUpdate } from '../../../infrastructure/node-lock';
 import { MqttService } from '../../../infrastructure/mqtt.service';
 import { MetricsService } from '../../../infrastructure/metrics.service';
 import { ConfigService } from '../../../infrastructure/config.service';
@@ -69,7 +72,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
     const previous = this.queues.get(route.nodeKey) ?? Promise.resolve();
     const current = previous
       .catch(() => undefined)
-      .then(() => this.processMessage(topic, payload, retained));
+      .then(() => this.processMessage(route, payload, retained));
     this.queues.set(route.nodeKey, current);
     try {
       await current;
@@ -77,13 +80,17 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
       if (this.queues.get(route.nodeKey) === current) this.queues.delete(route.nodeKey);
     }
   }
-  private async processMessage(topic: string, payload: Buffer, retained: boolean): Promise<void> {
-    const route = parseTopic(topic);
-    if (!route) return;
+
+  private async processMessage(
+    route: { nodeKey: string; kind: TopicKind },
+    payload: Buffer,
+    retained: boolean,
+  ): Promise<void> {
     try {
       if (payload.length > 65536)
         throw new DomainError('INVALID_SENSOR_PAYLOAD', 'MQTT message is too large.');
       const data: unknown = JSON.parse(payload.toString('utf8'));
+      let outcome: 'accepted' | 'ignored' = 'accepted';
       if (route.kind === 'status') {
         const status = statusSchema.parse(data);
         if (status.nodeId !== route.nodeKey)
@@ -92,78 +99,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
             'Topic and payload node identity must match.',
           );
         if (retained && status.status !== 'OFFLINE') return;
-        const previous = this.presence.get(route.nodeKey);
-        const node = await this.db.$transaction(async (tx) => {
-          const known = await tx.node.findUnique({ where: { nodeKey: route.nodeKey } });
-          if (known) {
-            await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${known.id}))::text`;
-            await tx.$queryRaw`SELECT id FROM "Node" WHERE id=${known.id}::uuid FOR UPDATE`;
-            const current = await tx.node.findUnique({ where: { id: known.id } });
-            if (!current || current.archivedAt) return null;
-          }
-          const active = await tx.node.upsert({
-            where: { nodeKey: route.nodeKey },
-            create: {
-              nodeKey: route.nodeKey,
-              displayName: route.nodeKey,
-              firmwareVersion: status.firmwareVersion,
-              capabilities: status.capabilities,
-              status: status.status,
-              lastSeenAt: status.status === 'OFFLINE' ? null : new Date(),
-            },
-            update: {
-              firmwareVersion: status.firmwareVersion,
-              capabilities: status.capabilities,
-              status: status.status,
-              ...(status.status !== 'OFFLINE' ? { lastSeenAt: new Date() } : {}),
-            },
-          });
-          const hardware = nodeHardwareSchema.safeParse(active.hardware);
-          for (const capability of status.capabilities) {
-            const deviceKey = discoveredActuators[capability];
-            if (deviceKey)
-              await tx.device.upsert({
-                where: { nodeId_deviceKey: { nodeId: active.id, deviceKey } },
-                create: {
-                  nodeId: active.id,
-                  deviceKey,
-                  type: capability,
-                  category: 'ACTUATOR',
-                  name: capability,
-                  enabled: false,
-                  metadata:
-                    capability === 'irrigation.pump' &&
-                    hardware.success &&
-                    hardware.data.pump.enabled
-                      ? { calibrationMlPerSecond: hardware.data.pump.flowMlPerSecond }
-                      : {},
-                },
-                update: {},
-              });
-          }
-          // Lease renewal is serialized with archival so no post-removal
-          // heartbeat can grant this identity a new actuator lease.
-          if (status.status !== 'OFFLINE') this.mqtt.publishClock(route.nodeKey);
-          return active;
-        });
-        if (!node) {
-          this.metrics.received.inc({ kind: route.kind, result: 'ignored' });
-          return;
-        }
-        if (
-          !previous ||
-          previous.status === 'OFFLINE' ||
-          status.status === 'OFFLINE' ||
-          status.uptimeSeconds < previous.uptimeSeconds ||
-          status.firmwareVersion !== previous.firmwareVersion
-        )
-          await this.invalidateLight(node.id);
-        this.presence.set(route.nodeKey, {
-          uptimeSeconds: status.uptimeSeconds,
-          firmwareVersion: status.firmwareVersion,
-          status: status.status,
-        });
-        this.realtime.emit('node.status', node, { nodeId: node.id });
+        outcome = await this.recordStatus(status);
       } else if (route.kind === 'telemetry') {
         if (retained) return;
         const telemetry = telemetrySchema.parse(data);
@@ -179,7 +115,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
         await this.irrigation.handleResult(route.nodeKey, result);
         await this.lighting.handleResult(route.nodeKey, result);
       }
-      this.metrics.received.inc({ kind: route.kind, result: 'accepted' });
+      this.metrics.received.inc({ kind: route.kind, result: outcome });
     } catch (error) {
       this.metrics.received.inc({ kind: route.kind, result: 'rejected' });
       this.logger.event('warn', 'mqtt', 'payload.rejected', {
@@ -189,6 +125,80 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
       });
     }
   }
+
+  private async recordStatus(status: NodeStatus): Promise<'accepted' | 'ignored'> {
+    const nodeKey = status.nodeId;
+    const previous = this.presence.get(nodeKey);
+    const node = await this.db.$transaction(async (tx) => {
+      const known = await tx.node.findUnique({ where: { nodeKey } });
+      if (known) {
+        const current = await findNodeForUpdate(tx, known.id);
+        if (!current || current.archivedAt) return null;
+      }
+      const reportedState = {
+        firmwareVersion: status.firmwareVersion,
+        capabilities: status.capabilities,
+        status: status.status,
+      };
+      const active = await tx.node.upsert({
+        where: { nodeKey },
+        create: {
+          ...reportedState,
+          nodeKey,
+          displayName: nodeKey,
+          lastSeenAt: status.status === 'OFFLINE' ? null : new Date(),
+        },
+        update: {
+          ...reportedState,
+          ...(status.status !== 'OFFLINE' ? { lastSeenAt: new Date() } : {}),
+        },
+      });
+      const hardware = nodeHardwareSchema.safeParse(active.hardware);
+      const pumpCalibration =
+        hardware.success && hardware.data.pump.enabled
+          ? { calibrationMlPerSecond: hardware.data.pump.flowMlPerSecond }
+          : {};
+      for (const capability of status.capabilities) {
+        const deviceKey = discoveredActuators[capability];
+        if (!deviceKey) continue;
+
+        await tx.device.upsert({
+          where: { nodeId_deviceKey: { nodeId: active.id, deviceKey } },
+          create: {
+            nodeId: active.id,
+            deviceKey,
+            type: capability,
+            category: 'ACTUATOR',
+            name: capability,
+            enabled: false,
+            metadata: capability === 'irrigation.pump' ? pumpCalibration : {},
+          },
+          update: {},
+        });
+      }
+      // Lease renewal is serialized with archival so no post-removal
+      // heartbeat can grant this identity a new actuator lease.
+      if (status.status !== 'OFFLINE') this.mqtt.publishClock(nodeKey);
+      return active;
+    });
+    if (!node) return 'ignored';
+    if (
+      !previous ||
+      previous.status === 'OFFLINE' ||
+      status.status === 'OFFLINE' ||
+      status.uptimeSeconds < previous.uptimeSeconds ||
+      status.firmwareVersion !== previous.firmwareVersion
+    )
+      await this.invalidateLight(node.id);
+    this.presence.set(nodeKey, {
+      uptimeSeconds: status.uptimeSeconds,
+      firmwareVersion: status.firmwareVersion,
+      status: status.status,
+    });
+    this.realtime.emit('node.status', node, { nodeId: node.id });
+    return 'accepted';
+  }
+
   private async telemetry(nodeKey: string, telemetry: Telemetry): Promise<void> {
     const timestamp = new Date(telemetry.timestamp);
     const now = new Date();
@@ -208,9 +218,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
     let inserted = 0;
     const acceptedReadings: Telemetry['readings'] = [];
     await this.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${node.id}))::text`;
-      await tx.$queryRaw`SELECT id FROM "Node" WHERE id=${node.id}::uuid FOR UPDATE`;
-      const current = await tx.node.findUnique({ where: { id: node.id } });
+      const current = await findNodeForUpdate(tx, node.id);
       if (!current || current.archivedAt) return;
       const rows: Prisma.SensorReadingCreateManyInput[] = [];
       for (const reading of telemetry.readings) {

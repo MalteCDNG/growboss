@@ -32,6 +32,7 @@ import {
   Typography,
 } from '@mui/material';
 import { api, dateTime } from '@/lib/api';
+import { activeIrrigation, isIrrigationActive } from '@/lib/irrigation';
 import type { Irrigation, Plant, Settings } from '@/lib/types';
 import { latest, measurements, value } from '@/lib/readings';
 import { QueryState, StatusChip } from './common';
@@ -53,8 +54,7 @@ export function PlantDetail({ id }: { id: string }) {
   const events = useQuery({
     queryKey: ['irrigation', id],
     queryFn: () => api<Irrigation[]>(`/plants/${id}/irrigation-events`),
-    refetchInterval: (query) =>
-      query.state.data?.some((event) => ['PENDING', 'SENT'].includes(event.status)) ? 1000 : 30000,
+    refetchInterval: (query) => (query.state.data?.some(isIrrigationActive) ? 1000 : 30_000),
   });
   const remove = useMutation({
     mutationFn: () => api<void>(`/plants/${id}`, { method: 'DELETE' }),
@@ -66,16 +66,7 @@ export function PlantDetail({ id }: { id: string }) {
   });
   const current = plant.data;
   const profile = settings.data?.profiles.find((item) => item.key === current?.profileKey);
-  const active =
-    events.data?.find((event) => ['PENDING', 'SENT'].includes(event.status)) ??
-    (current?.lastIrrigation &&
-    ['PENDING', 'SENT'].includes(current.lastIrrigation.status) &&
-    !events.data?.some(
-      (event) =>
-        event.id === current.lastIrrigation?.id && !['PENDING', 'SENT'].includes(event.status),
-    )
-      ? current.lastIrrigation
-      : null);
+  const active = activeIrrigation(events.data, current?.lastIrrigation);
   const metricKeys = [
     'soil_moisture',
     'temperature',
