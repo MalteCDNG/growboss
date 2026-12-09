@@ -38,7 +38,6 @@ if [ "$install_host" = true ]; then
   [ -d /run/systemd/system ] || fail 'systemd läuft auf diesem Host nicht.'
   case "$project_directory" in *[!a-zA-Z0-9/_-]*) fail 'Für den Pi-Dienst Projektpfad ohne Leer-/Sonderzeichen verwenden.' ;; esac
   case "${GROWBOSS_API_GID:-1000}" in ''|*[!0-9]*) fail 'GROWBOSS_API_GID muss numerisch sein.' ;; esac
-  case "${GROWBOSS_WIFI_INTERFACE:-wlan0}" in ''|*[!a-zA-Z0-9_-]*) fail 'Ungültige WLAN-Schnittstelle.' ;; esac
 fi
 case "$(uname -m)" in aarch64|arm64|x86_64) ;; *) fail 'Ein 64-Bit-System (ARM64 oder AMD64) wird benötigt.' ;; esac
 
@@ -79,6 +78,11 @@ docker compose version >/dev/null 2>&1 || fail 'Docker Compose v2 fehlt. Compose
 docker info >/dev/null 2>&1 || fail 'Docker-Daemon nicht erreichbar. Docker starten bzw. Zugriffsrechte prüfen.'
 
 if [ "$install_host" = true ]; then
+  # Older engines can forward localhost-published ports from a neighbouring LAN host.
+  engine_version=$(docker version --format '{{.Server.Version}}')
+  engine_major=${engine_version%%.*}
+  case "$engine_major" in ''|*[!0-9]*) fail 'Docker-Engine-Version konnte nicht bestimmt werden.' ;; esac
+  [ "$engine_major" -ge 28 ] || fail 'Die Schnittstellentrennung benötigt Docker Engine 28 oder neuer.'
   if ! command -v python3 >/dev/null 2>&1; then
     command -v apt-get >/dev/null 2>&1 || fail 'Python 3 wird benötigt.'
     apt-get update
@@ -89,14 +93,20 @@ if [ "$install_host" = true ]; then
 fi
 
 # Kein Node.js auf dem Host erforderlich; offizielles Node-Image initialisiert .env.
+set --
+if [ "$install_host" = true ]; then
+  export COMPOSE_FILE=docker-compose.yml:docker-compose.pi.yml
+  set -- --raspberry-pi
+fi
 docker run --rm --mount "type=bind,source=$project_directory,target=/project" \
-  --workdir /project node:24-bookworm-slim node tools/init-env.mjs
+  --workdir /project node:24-bookworm-slim node tools/init-env.mjs "$@"
 if grep -q 'CHANGE_ME_' .env; then
   fail '.env enthält noch Platzhalter. Zugangsdaten ersetzen und erneut starten.'
 fi
 chmod 600 .env
 docker compose config --quiet
 if [ "$install_host" = true ]; then
+  python3 tools/raspi-agent/install_ingress.py --check
   sh tools/raspi-agent/install.sh
   systemctl is-active --quiet growboss-host.service || fail 'Pi-Hostdienst konnte nicht gestartet werden.'
 fi
@@ -106,5 +116,10 @@ else
   docker compose up -d --build --wait --wait-timeout 300
 fi
 docker compose ps
-echo 'Growboss ist bereit. Dashboard: http://localhost:3000 · Swagger: http://localhost:3001/docs'
-echo 'Einrichtung im Dashboard abschließen. Für LAN-Zugriff BIND_ADDRESS/CORS_ORIGINS in .env konfigurieren.'
+if [ "$install_host" = true ]; then
+  # On upgrade, the old containers release the public ports before systemd takes over.
+  python3 tools/raspi-agent/install_ingress.py
+else
+  echo "Growboss: http://$(docker compose port growboss-web 3000)"
+  echo "Grafana: http://$(docker compose port growboss-grafana 3000)"
+fi

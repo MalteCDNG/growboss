@@ -37,6 +37,7 @@ jobs:
         run: |
           sh -n install.sh tools/raspi-agent/install.sh
           python3 -m unittest discover -s tools/tests -p 'test_install.py'
+          python3 -m unittest discover -s tools/tests -p 'test_compose_network.py'
       - name: Read-only Docker container monitor boundary
         run: node --test tools/container-monitor/server.test.mjs
       - name: Firmware builder and Raspberry Pi host service tests

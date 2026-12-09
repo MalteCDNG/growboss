@@ -4,13 +4,9 @@ Unter **Nodes → Node hinzufügen** oder im Einrichtungsassistenten wird ein in
 
 ## 1. Name und Netzwerk
 
-Einen Namen und das tatsächliche Board wählen. Für **Vorhandenes WLAN** SSID und Passwort eingeben; das Passwort bleibt bei einem offenen WLAN leer. ESP32-Nodes benötigen ein passendes 2,4-GHz-WLAN.
+Einen Namen und das tatsächliche Board wählen. Beim Aufbau mit Raspberry Pi und Ethernet **Raspberry-Pi-Hotspot** auswählen. SSID und Passwort vergeben und **Hotspot starten** anklicken. Der ESP32 erhält die Zugangsdaten für das 2,4-GHz-WLAN sowie die Brokeradresse `192.168.50.1` mit dem konfigurierten MQTT-Port (Standard `1883`) direkt in der Firmware. Jeder Node erhält eigene MQTT-Zugangsdaten. Die Installation ist in der [Pi-Anleitung](../deployment/raspberry-pi.md) beschrieben.
 
-**MQTT-IP / Hostname** ist die vom Node erreichbare LAN-Adresse des Growboss-Servers, beispielsweise dessen Raspberry-Pi-IP. `localhost` und Docker-Dienstnamen funktionieren auf dem ESP32 nicht. `NODE_MQTT_HOST` in `.env` kann diese Adresse als Vorschlag bereitstellen; sonst wird sie im Assistenten eingegeben. Der MQTT-Port muss zur veröffentlichten Broker-Portnummer passen.
-
-`MQTT_BIND_ADDRESS` bestimmt, an welcher Hostschnittstelle Docker den Broker veröffentlicht. Die Beispielkonfiguration verwendet `0.0.0.0`; für eine bestimmte LAN-Schnittstelle deren IP verwenden. Die Firewall muss den MQTT-Port aus dem vorgesehenen lokalen Netz zulassen. `BIND_ADDRESS` steuert separat die übrigen Dienste. Zugangsdaten und Node-Themenrechte werden vom Server angelegt.
-
-Alternativ kann **Raspberry-Pi-Hotspot** gewählt werden. Dafür wird der lokale Hostdienst einmalig auf dem Pi mit Linux/NetworkManager installiert. Auf macOS oder ohne geeignete WLAN-Hardware zeigt die Oberfläche den Grund der fehlenden Verfügbarkeit; vorhandenes WLAN bleibt nutzbar. Den Hotspot im Assistenten ausdrücklich starten. Seine MQTT-Adresse und privaten Zugangsdaten übernimmt der Server. Installation und Netzwerkanforderungen: [Raspberry Pi und Server](../deployment/raspberry-pi.md).
+Die Option **Vorhandenes WLAN** benötigt ein 2,4-GHz-Netz mit erreichbarem Growboss-Broker. Die Pi-Standardinstallation bietet MQTT ausschließlich im Hotspot an. Bei einer eigenen Netzkonfiguration WLAN-Zugangsdaten, **MQTT-IP / Hostname** und Port des Brokers angeben. `NODE_MQTT_HOST` kann den Adressvorschlag im Assistenten vorbelegen.
 
 ## 2. Hardware und Kalibrierung
 

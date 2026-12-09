@@ -12,7 +12,7 @@ sudo ./install.sh
 sudo ./install.sh --with-simulator
 ```
 
-Das Skript prüft den Host, installiert fehlendes Docker/Compose über das [offizielle signierte Docker-Repository](https://docs.docker.com/engine/install/debian/), erzeugt bei Bedarf private `.env`-Zugangsdaten, installiert den Pi-Hostdienst und baut/startet den Stack mit Healthchecks. Vorhandene Konfiguration und Datenvolumes bleiben erhalten. Node.js wird auf dem Host nicht benötigt. Der Hotspot startet erst auf ausdrücklichen Wunsch im Assistenten. Für macOS oder einen Server ohne Pi-Dienst: `./install.sh --skip-host` mit vorhandenem Docker/Compose. `./install.sh --help` zeigt die Optionen. Das Dashboard bindet standardmäßig lokal; LAN-Zugriff lässt sich anschließend in `.env` einrichten.
+Das Skript prüft den Host, installiert bei Bedarf Docker und Compose, erzeugt private Zugangsdaten und startet den Stack mit Healthchecks. Schließe den Pi per Ethernet an. Im Heimnetz erreichst du das Dashboard unter `http://<Ethernet-IP-des-Pi>:3000` und Grafana unter `http://<Ethernet-IP-des-Pi>:3002`. Öffne im Dashboard **Nodes → Node hinzufügen → Raspberry-Pi-Hotspot** und starte den Hotspot. Die ESP32 verbinden sich darüber mit dem MQTT-Broker unter `192.168.50.1:1883`. Hinweise zu Schnittstellennamen und bestehenden Installationen stehen in der [Pi-Anleitung](docs/deployment/raspberry-pi.md).
 
 ## Schnellstart mit Docker
 
@@ -25,22 +25,15 @@ docker compose up -d --build
 docker compose --profile simulator up -d growboss-simulator
 ```
 
-Alternativ erzeugt `node tools/init-env.mjs` mit Node.js 24 eine `.env` mit zufälligen Zugangsdaten. Bestehende Konfiguration wird beibehalten. Migrationen und idempotente Seed-Daten werden beim API-Start ausgeführt (`SEED_DATABASE=false` deaktiviert das Seed).
+Alternativ erzeugt `node tools/init-env.mjs` mit Node.js 24 eine `.env` mit zufälligen Zugangsdaten. Migrationen und idempotente Seed-Daten werden beim API-Start ausgeführt (`SEED_DATABASE=false` deaktiviert das Seed).
 
-| Dienst       | Lokale URL                    |
-| ------------ | ----------------------------- |
-| Dashboard    | http://localhost:3000         |
-| API / Health | http://localhost:3001/health  |
-| Swagger      | http://localhost:3001/docs    |
-| API-Metriken | http://localhost:3001/metrics |
-| Prometheus   | http://localhost:9090         |
-| Grafana      | http://localhost:3002         |
+Beim reinen Docker-Start und bei `./install.sh --skip-host` erreichst du das Dashboard auf dem Docker-Host unter `http://localhost:3000` und Grafana unter `http://localhost:3002`. API, PostgreSQL, Prometheus, Firmwarebuilder und Container-Monitor haben keinen eigenen Hostport. Der Simulator verbindet sich im Docker-Netz mit dem Broker.
 
 Beim ersten Öffnen startet der Einrichtungsassistent. Er prüft die Verbindung und führt durch Pflanze, Node-Zuordnung, Gerätefreigabe, Pumpenförderleistung und Lichtplan. Vorhandene Pflanzen und Konfigurationen werden übernommen. Ohne angeschlossene Hardware lässt sich die Einrichtung abschließen und später unter **Einstellungen → Einrichtung öffnen** erneut aufrufen. Der Abschluss wird pro Datenbank gespeichert und bleibt bei normalen Containerneustarts erhalten.
 
 **Node hinzufügen** ist im Einrichtungsassistenten und unter **Nodes** erreichbar. Name, Board, vorhandenes WLAN oder Raspberry-Pi-Hotspot sowie Bodenfeuchte, Tankfüllstand, Pumpe und Licht werden dort konfiguriert. Standard ist **ESP32 DevKit / WROOM mit mindestens 4 MB Flash**; C3 und S3 sind auswählbar. Der Server erstellt echte ESP-IDF-Firmware als ZIP mit Binärdatei, Pinbelegung und USB-Flashanleitung. Flashen erfolgt am eigenen Rechner; danach wartet die Oberfläche auf den tatsächlichen Node-Kontakt. Bestehende Nodes lassen sich umbenennen oder mit neuer Firmware versehen. GPIOs, externe Treiber, Kalibrierung, private ZIP-Zugangsdaten und die 24-Stunden-Pause nach NVS-Verlust sind in der [Node-Anleitung](docs/nodes/setup.md) beschrieben.
 
-Swagger enthält deutsche Beschreibungen, Parameter, Eingabebeispiele sowie Antwort- und Fehlerschemas. Das OpenAPI-Dokument ist zusätzlich unter `http://localhost:3001/docs-json` verfügbar.
+Der Browser nutzt die API über das Dashboard, etwa `/api/health` für den Status. Mit der unten beschriebenen Entwicklungs-Konfiguration sind Swagger und das OpenAPI-Dokument lokal unter `http://localhost:3001/docs` und `http://localhost:3001/docs-json` verfügbar.
 
 Unter **Einstellungen → Container-Uptime** stehen Status, Healthcheck und tatsächliche Laufzeit der Growboss-Container; Aktualisierung alle zehn Sekunden. Startzeit und automatische Neustarts sind als Tooltip abrufbar. Der interne Monitor erhält den Docker-Socket und bietet ausschließlich Statusabfragen. Dieser Socket ist trotz schreibgeschütztem Mount privilegiert; Details stehen in der [Monitor-Anleitung](tools/container-monitor/README.md).
 
@@ -48,7 +41,7 @@ Unter **Profile → Profil anlegen** lassen sich eigene Profile aus einer Vorlag
 
 Die Pflanzenansicht konzentriert sich auf einen umschaltbaren Messchart mit Profil-Zielbereich für Bodenfeuchte. Die Messwerte oberhalb wählen die Kurve direkt aus. Bewässerung, Licht, Automationen und Verlauf öffnen sich bei Bedarf als Dialoge.
 
-Grafana nutzt `GRAFANA_ADMIN_USER` und `GRAFANA_ADMIN_PASSWORD` aus `.env`. PostgreSQL und MQTT sind auf 5432 und 1883 erreichbar. `BIND_ADDRESS` bindet die übrigen Dienste standardmäßig an `127.0.0.1`; die Beispielkonfiguration setzt `MQTT_BIND_ADDRESS=0.0.0.0`, damit echte ESP32-Nodes den Broker im lokalen Netz erreichen. Die gewünschte LAN-Schnittstelle und Firewall passend konfigurieren. `NODE_MQTT_HOST` kann die vom ESP32 erreichbare Brokeradresse für den Assistenten vorgeben. Für das Dashboard `BIND_ADDRESS` und `CORS_ORIGINS` passend konfigurieren. V1 hat keine Benutzeranmeldung; das vorbereitete User-Modell ist noch kein Zugangsschutz. Für Zugriff über das Internet sind Authentifizierung und TLS vor der Freigabe nötig.
+Grafana nutzt `GRAFANA_ADMIN_USER` und `GRAFANA_ADMIN_PASSWORD` aus `.env` und fragt Prometheus über das Docker-Netz ab. Das Growboss-Dashboard ist für ein vertrauenswürdiges Heimnetz vorgesehen und besitzt in V1 keine Benutzeranmeldung.
 
 Nach dem Start verbindet sich der Simulator als `GB-01` mit eigenen MQTT-Zugangsdaten. Die Seed-Pflanze **Tomate #1** erhält Bodenfeuchte, Temperatur, Luftfeuchtigkeit und Tankstand. Im Detail kann eine Menge in ml bestätigt werden; der echte MQTT-Command wird vom Simulator ausgeführt und als bestätigtes Bewässerungsereignis gespeichert.
 
@@ -89,7 +82,7 @@ Node.js 24 und pnpm 11.19.0 verwenden. Der Workspace erlaubt notwendige Prisma-/
 ```sh
 pnpm install
 node tools/init-env.mjs
-docker compose up -d growboss-db growboss-mqtt
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d growboss-db growboss-mqtt
 pnpm db:migrate
 pnpm db:seed
 pnpm dev
@@ -97,7 +90,7 @@ pnpm dev
 pnpm node-simulator --node GB-01
 ```
 
-Der Browser greift über den Next.js-Proxy `/api/*` auf das Backend zu. `API_URL` ist eine serverseitige Variable; Browser erhalten keine MQTT- oder Datenbank-Secrets. Live-Updates kommen über `/events` als SSE. Regelmäßiges Refetch stellt nach Verbindungsabbrüchen den aktuellen Stand wieder her.
+`docker-compose.dev.yml` veröffentlicht die für lokale Entwicklung und Integrationstests benötigten Dienste auf `127.0.0.1`. Der Browser greift über den Next.js-Proxy `/api/*` auf das Backend zu. `API_URL` ist eine serverseitige Variable. Live-Updates kommen über `/api/events` als SSE. Regelmäßiges Refetch stellt nach Verbindungsabbrüchen den aktuellen Stand wieder her.
 
 ```sh
 pnpm node-simulator --node GB-01 --tank-empty
@@ -144,7 +137,7 @@ Bewässerungen haben eine Menge und eine maximale Laufzeit. Der Server prüft ak
 | `POSTGRES_PASSWORD`                          | Compose-Datenbankpasswort, URL-sicher               |
 | `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD` | Backend-Brokerverbindung                            |
 | `MQTT_NODE_PASSWORD`, `SIMULATOR_NODE_KEY`   | Eigene Node-Zugangsdaten und ACL                    |
-| `MQTT_BIND_ADDRESS`                          | Hostschnittstelle für den Broker im lokalen Netz    |
+| `WEB_PORT`, `GRAFANA_PORT`, `MQTT_PORT`      | Pi-Ports für Dashboard, Grafana und MQTT            |
 | `NODE_MQTT_HOST`                             | Vom ESP32 erreichbare Brokeradresse als Vorschlag   |
 | `FIRMWARE_BUILDER_TOKEN`                     | Privater Zugriff zwischen API und Firmwarebuilder   |
 | `API_URL`                                    | Backend-Ziel des serverseitigen Web-Proxys          |
@@ -155,7 +148,6 @@ Bewässerungen haben eine Menge und eine maximale Laufzeit. Der Server prüft ak
 | `COMMAND_TIMEOUT_SECONDS`                    | Deadline für Bestätigung; größer als Pumpenlaufzeit |
 | `TANK_EMPTY_THRESHOLD_PERCENT`               | Minimaler Tankstand vor Bewässerung                 |
 | `SEED_DATABASE`                              | Seed beim Containerstart aktivieren                 |
-| `BIND_ADDRESS`                               | Hostadresse für veröffentlichte Compose-Ports       |
 
 Das Standardprofil liegt in `packages/config/src/index.ts`. Unter **Profile → Bearbeiten** lassen sich alle Profile dauerhaft anpassen, einschließlich des Standardprofils. Der Schlüssel bleibt für bestehende Pflanzenzuordnungen unverändert; Änderungen am Standardprofil werden als Datenbanküberschreibung gespeichert. Neue Bewässerungsgrenzen gelten bei künftigen Vorgängen aller zugeordneten Pflanzen. Bestehende Lichtpläne werden separat in den Pflanzendetails verwaltet. Düngerdosierung und vollwertige Benutzerverwaltung sind dokumentierte Erweiterungen.
 

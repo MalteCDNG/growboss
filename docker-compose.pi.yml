@@ -1,0 +1,11 @@
+# Local targets for the three device-bound systemd sockets on the Pi.
+services:
+  growboss-web:
+    ports: !override
+      - '127.0.0.1:13000:3000'
+  growboss-grafana:
+    ports: !override
+      - '127.0.0.1:13002:3000'
+  growboss-mqtt:
+    ports:
+      - '127.0.0.1:11883:1883'

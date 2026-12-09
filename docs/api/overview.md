@@ -1,6 +1,6 @@
 # REST API
 
-Die API ist lokal unter `http://localhost:3001` erreichbar; im Browser verwendet das Dashboard den Next.js-Proxy `/api`. Swagger ist unter `/docs` mit deutschen Beschreibungen, Parametern, Eingabebeispielen und Antwort-/Fehlerschemas verfügbar; `/docs-json` liefert das OpenAPI-Dokument. UUID-Parameter, Request-Bodies und Messdaten-Querys werden validiert.
+In Compose läuft die API unter `http://growboss-api:3001`. Der Browser verwendet den Dashboard-Port und stellt den unten aufgeführten Pfaden `/api` voran, zum Beispiel `/api/health`. Für die lokale Entwicklung veröffentlicht `docker-compose.dev.yml` die API unter `http://127.0.0.1:3001`. Dort zeigt `/docs` die Swagger-Oberfläche mit deutschen Beschreibungen, Parametern, Eingabebeispielen und Antwort-/Fehlerschemas. `/docs-json` liefert das OpenAPI-Dokument. UUID-Parameter, Request-Bodies und Messdaten-Querys werden validiert.
 
 | Methode            | Pfad                            | Ergebnis                                            |
 | ------------------ | ------------------------------- | --------------------------------------------------- |

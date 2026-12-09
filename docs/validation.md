@@ -103,13 +103,13 @@ Die bestehenden Garden-E2Es besitzen nun eine browserseitige abgeschlossene Onbo
 
 ## Reproduzierbare Prüfung
 
-Nur mit einer **disponiblen lokalen Testdatenbank** ausführen. Die Tests legen einen dedizierten Node und Testpflanzen an und löschen ihre eigenen Fixtures. Die Simulatorpflanze GB-01 wird nicht neu zugewiesen oder gelöscht.
+Nur mit einer **disponiblen lokalen Testdatenbank** ausführen. Die Tests legen einen dedizierten Node und Testpflanzen an und löschen ihre eigenen Fixtures. Die Simulatorpflanze GB-01 wird nicht neu zugewiesen oder gelöscht. Die zusätzliche Compose-Datei für Entwicklung veröffentlicht die benötigten Testdienste auf dem Loopback-Interface des Rechners.
 
 ```sh
 pnpm install
 node tools/init-env.mjs
 node --env-file=.env tools/provision-test-node.mjs
-docker compose --profile simulator up -d --build --wait --wait-timeout 180
+docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile simulator up -d --build --wait --wait-timeout 180
 pnpm lint
 pnpm typecheck
 pnpm test

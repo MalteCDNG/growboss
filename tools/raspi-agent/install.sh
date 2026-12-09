@@ -49,5 +49,6 @@ ReadWritePaths=$host_directory /etc/NetworkManager/system-connections
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable --now growboss-host.service
+systemctl enable growboss-host.service
+systemctl restart growboss-host.service
 echo 'Growboss-Host-Dienst installiert. Der Hotspot wird erst über den Node-Assistenten aktiviert.'

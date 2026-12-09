@@ -1,0 +1,17 @@
+# Extra loopback ports for running migrations, apps and integration tests on the host.
+services:
+  growboss-db:
+    ports:
+      - '127.0.0.1:${DB_PORT:-5432}:5432'
+  growboss-mqtt:
+    ports:
+      - '127.0.0.1:${MQTT_PORT:-1883}:1883'
+  growboss-api:
+    ports:
+      - '127.0.0.1:${API_PORT:-3001}:3001'
+  growboss-prometheus:
+    ports:
+      - '127.0.0.1:${PROMETHEUS_PORT:-9090}:9090'
+  growboss-firmware-builder:
+    ports:
+      - '127.0.0.1:${FIRMWARE_BUILDER_PORT:-3012}:3012'
