@@ -1,0 +1,14 @@
+[Unit]
+StartLimitIntervalSec=0
+Description=Drop old MQTT sessions and reload Growboss credentials
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart growboss-pi-mqtt.service
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX

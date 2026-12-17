@@ -2,7 +2,13 @@
 
 Growboss ist ein lokal betreibbarer IoT-Controller für Pflanzen. Ein Raspberry Pi 4 oder Server verwaltet ESP32-Nodes über MQTT. Die kompakte Übersicht zeigt aktuelle Messwerte; über „Details“ sind Zeitreihen, sichere Bewässerung und Lichtpläne erreichbar.
 
-## Installation auf dem Raspberry Pi
+## Speichersparende Version für Raspberry Pi OS
+
+Der [native Controller in Rust](pi/README.md) verbindet API, MQTT, Steuerung und SQLite in einem Prozess. Der Pi liefert das Dashboard als statische Dateien aus. Für den normalen Betrieb genügen der Controller und Mosquitto. Es gibt [Installationsanweisungen](pi/deploy/README.md) für ARM64 und ARMv7 und einen [Import aus PostgreSQL](pi/migration/README.md). Nur eine Steuerung gleichzeitig mit den Nodes verbinden.
+
+Die folgenden Abschnitte beschreiben den bisherigen Docker-Stack.
+
+## Docker-Installation auf dem Raspberry Pi
 
 Im Projektroot liegt `install.sh`. Auf Raspberry Pi OS 64 Bit mit laufendem NetworkManager:
 

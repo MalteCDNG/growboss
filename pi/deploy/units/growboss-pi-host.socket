@@ -1,0 +1,15 @@
+[Unit]
+Description=Private Growboss NetworkManager socket
+
+[Socket]
+ListenStream=/run/growboss-pi-host.sock
+SocketUser=root
+SocketGroup=growboss-pi
+SocketMode=0660
+RemoveOnStop=yes
+Accept=yes
+MaxConnections=2
+Backlog=8
+
+[Install]
+WantedBy=sockets.target

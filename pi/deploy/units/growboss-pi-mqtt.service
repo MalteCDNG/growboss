@@ -1,0 +1,20 @@
+[Unit]
+StartLimitIntervalSec=0
+Description=Private Growboss MQTT broker
+Requires=growboss-pi-credentials.service
+After=growboss-pi-credentials.service
+
+[Service]
+User=growboss-pi-mqtt
+Group=growboss-pi-mqtt
+ExecStart=/usr/sbin/mosquitto -c /etc/growboss-pi/mosquitto.conf
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

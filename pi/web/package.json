@@ -1,0 +1,28 @@
+{
+  "name": "@growboss/pi-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test dashboard.test.mjs",
+    "test:controller": "node --test controller.test.mjs"
+  },
+  "dependencies": {
+    "@emotion/react": "11.14.0",
+    "@emotion/styled": "11.14.1",
+    "@mui/icons-material": "7.3.11",
+    "@mui/material": "7.3.11",
+    "@tanstack/react-query": "5.104.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-is": "19.3.0",
+    "recharts": "3.10.1",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.4",
+    "playwright-core": "1.63.0"
+  }
+}

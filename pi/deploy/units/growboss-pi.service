@@ -1,0 +1,36 @@
+[Unit]
+Description=Growboss Pi controller and dashboard
+After=network.target growboss-pi-mqtt.service
+Wants=growboss-pi-mqtt.service
+
+[Service]
+User=growboss-pi
+Group=growboss-pi
+WorkingDirectory=/opt/growboss-pi
+ExecStart=/opt/growboss-pi/growboss-pi
+Environment=GROWBOSS_BIND=127.0.0.1:13000
+Environment=GROWBOSS_DB=/var/lib/growboss-pi/growboss.sqlite
+Environment=GROWBOSS_WEB=/opt/growboss-pi/web/dist
+Environment=NODE_CREDENTIALS_DIR=/var/lib/growboss-pi/nodes
+Environment=MQTT_URL=mqtt://127.0.0.1:11883
+Environment=NODE_MQTT_HOST=192.168.50.1
+Environment=HOST_AGENT_SOCKET=/run/growboss-pi-host.sock
+Environment=HOST_AGENT_TOKEN_FILE=/etc/growboss-pi-host/token
+EnvironmentFile=/etc/growboss-pi/controller.env
+EnvironmentFile=-/etc/growboss-pi/builder.env
+EnvironmentFile=-/etc/growboss-pi/settings.env
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/growboss-pi
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

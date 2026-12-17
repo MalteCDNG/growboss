@@ -1,0 +1,17 @@
+[Unit]
+Description=Handle one Growboss hotspot request
+Requires=NetworkManager.service
+After=NetworkManager.service
+
+[Service]
+EnvironmentFile=/etc/growboss-pi/host.env
+StandardInput=socket
+StandardOutput=journal
+ExecStart=/usr/bin/python3 -IB /opt/growboss-pi/host_request.py
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/NetworkManager/system-connections
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes

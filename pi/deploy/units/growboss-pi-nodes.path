@@ -1,0 +1,10 @@
+[Unit]
+Description=Observe creation and revocation of Growboss MQTT credentials
+Before=growboss-pi.service
+
+[Path]
+TriggerLimitIntervalSec=0
+PathChanged=/var/lib/growboss-pi/nodes
+
+[Install]
+WantedBy=multi-user.target

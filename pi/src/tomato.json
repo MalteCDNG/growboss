@@ -1,0 +1,28 @@
+{
+  "key": "tomato",
+  "name": "Tomato",
+  "irrigation": {
+    "moisture": {
+      "targetMin": 40,
+      "targetMax": 65
+    },
+    "limits": {
+      "maxPerCycleMl": 250,
+      "minimumIntervalMinutes": 180,
+      "maxPerDayMl": 1000
+    }
+  },
+  "lighting": {
+    "photoperiod": {
+      "start": "06:00",
+      "end": "22:00"
+    },
+    "brightnessPercent": 80
+  },
+  "climate": {
+    "temperature": {
+      "min": 18,
+      "max": 28
+    }
+  }
+}

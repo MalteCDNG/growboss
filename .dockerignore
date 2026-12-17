@@ -21,3 +21,6 @@ docs
 infrastructure/mosquitto/nodes/*
 !infrastructure/mosquitto/nodes/README.md
 !infrastructure/mosquitto/nodes/.gitignore
+
+# Local native artifacts, databases and broker credentials
+pi/
