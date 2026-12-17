@@ -1,10 +1,25 @@
-.PHONY: dev up down logs test lint typecheck build migrate seed simulator integration
+.PHONY: dev up up-core down logs test lint typecheck build migrate seed simulator integration pi-release pi-test
+
+PI_ARCH ?= all
+
+pi-release:
+	./pi/build-release.sh $(PI_ARCH)
+
+pi-test:
+	cd pi && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+	python3 -B pi/deploy/test_deploy.py
+	python3 -B -m unittest discover -s pi/migration
+	python3 -B -m unittest discover -s pi/tests
 
 dev:
 	pnpm dev
 
 up:
 	docker compose up -d --build
+
+# Explicit service selection also builds the DB, MQTT and API dependencies.
+up-core:
+	docker compose --parallel 1 up -d --build --wait growboss-web
 
 down:
 	docker compose down

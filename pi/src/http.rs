@@ -22,6 +22,37 @@ use tokio::{
 use tower::Service;
 use tower_http::services::{ServeDir, ServeFile};
 
+// A scratch image has no shell or curl. Use the same binary without starting a
+// second runtime or opening the database. The broker has its own health check.
+pub fn probe() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::{
+        io::{Read, Write},
+        net::{SocketAddr, TcpStream},
+    };
+    let mut address: SocketAddr = std::env::var("GROWBOSS_BIND")
+        .unwrap_or_else(|_| "127.0.0.1:3000".into())
+        .parse()?;
+    if address.ip().is_unspecified() {
+        address.set_ip(if address.is_ipv4() {
+            std::net::Ipv4Addr::LOCALHOST.into()
+        } else {
+            std::net::Ipv6Addr::LOCALHOST.into()
+        });
+    }
+    let limit = Duration::from_secs(2);
+    let mut stream = TcpStream::connect_timeout(&address, limit)?;
+    stream.set_read_timeout(Some(limit))?;
+    stream.set_write_timeout(Some(limit))?;
+    stream
+        .write_all(b"GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut status = [0; 13];
+    stream.read_exact(&mut status)?;
+    if &status != b"HTTP/1.1 200 " {
+        return Err("Controller unavailable".into());
+    }
+    Ok(())
+}
+
 fn rss() -> Option<u64> {
     let stats = std::fs::read_to_string("/proc/self/status").ok()?;
     let kib = stats

@@ -48,7 +48,7 @@ Vorgeflashte Nodes können direkt mit passenden Zugangsdaten arbeiten. Für neue
 Das folgende Beispiel nutzt Docker Engine ab 28 auf einem 64-Bit-System mit genügend Speicher. Das Paket enthält die Firmware und den Builder. Im **entpackten Paket** oder im **Repository-Stamm** ausführen.
 
 ```sh
-tar -cf - firmware tools/firmware-builder | sudo docker build -t growboss-builder:local -f tools/firmware-builder/Dockerfile -
+sudo docker build -t growboss-builder:local -f tools/firmware-builder/Dockerfile .
 ```
 
 Einmalig auf dem Pi die separate Konfiguration anlegen. Eine bestehende Datei wird nicht überschrieben.

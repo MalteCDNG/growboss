@@ -3,8 +3,10 @@ set -eu
 umask 077
 : "${MQTT_USERNAME:?MQTT_USERNAME is required}"
 : "${MQTT_PASSWORD:?MQTT_PASSWORD is required}"
-: "${MQTT_NODE_KEY:?MQTT_NODE_KEY is required}"
-: "${MQTT_NODE_PASSWORD:?MQTT_NODE_PASSWORD is required}"
+if [ "${MQTT_MANAGED_ONLY:-0}" != 1 ]; then
+  : "${MQTT_NODE_KEY:?MQTT_NODE_KEY is required}"
+  : "${MQTT_NODE_PASSWORD:?MQTT_NODE_PASSWORD is required}"
+fi
 managed_directory="${MQTT_MANAGED_CREDENTIALS_DIR:-/mosquitto/managed-nodes}"
 legacy_directory="${MQTT_NODE_CREDENTIALS_DIR:-/mosquitto/nodes}"
 current_link=/mosquitto/generated/current
@@ -49,10 +51,7 @@ generate_credentials() (
   trap cleanup_generation EXIT
   trap 'exit 1' HUP INT TERM
   validate_username "$MQTT_USERNAME"
-  validate_username "$MQTT_NODE_KEY"
-  [ "$MQTT_USERNAME" != "$MQTT_NODE_KEY" ] || { echo 'Backend and node usernames must differ.' >&2; exit 1; }
   validate_password "$MQTT_PASSWORD"
-  validate_password "$MQTT_NODE_PASSWORD"
   printf '%s:%s\n' "$MQTT_USERNAME" "$MQTT_PASSWORD" > "$generation/passwords" || exit 1
   printf '%s\n' "$MQTT_USERNAME" > "$generation/users" || exit 1
   cat > "$generation/acl" <<ACL || exit 1
@@ -85,7 +84,9 @@ topic read growboss/nodes/$1/commands
 topic read growboss/nodes/$1/config
 ACL
   }
-  append_node "$MQTT_NODE_KEY" "$MQTT_NODE_PASSWORD" || exit 1
+  if [ "${MQTT_MANAGED_ONLY:-0}" != 1 ]; then
+    append_node "$MQTT_NODE_KEY" "$MQTT_NODE_PASSWORD" || exit 1
+  fi
   for directory in "$legacy_directory" "$managed_directory"; do
     for node_file in "$directory"/*; do
       [ -f "$node_file" ] || continue

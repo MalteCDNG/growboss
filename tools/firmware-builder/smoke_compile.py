@@ -19,7 +19,8 @@ output.mkdir(parents=True, exist_ok=True)
 
 def diagnostic_compile(command, directory):
     with tempfile.TemporaryFile(mode="w+") as log:
-        process = subprocess.run(command, cwd=directory, stdout=log, stderr=subprocess.STDOUT, timeout=1800)
+        process = subprocess.run(command, cwd=directory, env=server.compiler_environment(),
+                                 stdout=log, stderr=subprocess.STDOUT, timeout=1800)
         if process.returncode:
             log.seek(0)
             print("\n".join(log.read().splitlines()[-100:]))

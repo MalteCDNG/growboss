@@ -96,6 +96,7 @@ fi
 set --
 if [ "$install_host" = true ]; then
   export COMPOSE_FILE=docker-compose.yml:docker-compose.pi.yml
+  export COMPOSE_PARALLEL_LIMIT="${COMPOSE_PARALLEL_LIMIT:-1}"
   set -- --raspberry-pi
 fi
 docker run --rm --mount "type=bind,source=$project_directory,target=/project" \

@@ -1,6 +1,9 @@
 # Local targets for the three device-bound systemd sockets on the Pi.
 services:
   growboss-web:
+    build:
+      args:
+        GROWBOSS_WEB_BUILD_JOBS: ${GROWBOSS_WEB_BUILD_JOBS:-1}
     ports: !override
       - '127.0.0.1:13000:3000'
   growboss-grafana:

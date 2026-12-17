@@ -1,0 +1,12 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/tsconfig/base.json
+!packages/contracts/package.json
+!packages/contracts/tsconfig.json
+!packages/contracts/src/**/*.ts
+!tools/node-simulator/package.json
+!tools/node-simulator/tsconfig*.json
+!tools/node-simulator/src/**/*.ts
+**/*.test.ts

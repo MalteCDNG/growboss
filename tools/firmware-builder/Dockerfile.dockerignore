@@ -1,0 +1,17 @@
+**
+!firmware/CMakeLists.txt
+!firmware/sdkconfig.defaults
+!firmware/main/CMakeLists.txt
+!firmware/main/growboss.c
+!firmware/main/protocol.c
+!firmware/main/protocol.h
+!firmware/main/safety.c
+!firmware/main/safety.h
+!firmware/tests/protocol_test.c
+!firmware/tests/safety_test.c
+!tools/firmware-builder/bin/ninja
+!tools/firmware-builder/patch_sdk.py
+!tools/firmware-builder/server.py
+!tools/firmware-builder/smoke_compile.py
+!tools/firmware-builder/test_builder.py
+!tools/firmware-builder/test_components.py

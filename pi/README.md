@@ -2,6 +2,8 @@
 
 Der Rust-Controller übernimmt die HTTP-API, MQTT 5, die Messwertspeicherung in SQLite, Pflanzenprofile, Bewässerung, Regeln und Lichtpläne. Er liefert das bestehende React-Dashboard als vorkompilierte Dateien aus. Die ESP32-Firmware bleibt in C. Im normalen Betrieb laufen der Controller und ein privater Mosquitto-Broker. Node.js, PostgreSQL, Docker und ein eigener Webserver entfallen auf dem Pi.
 
+Die Pakete unterstützen zwei Betriebsarten. Für den kleinsten Speicherbedarf und den Hotspot-Assistenten empfiehlt sich die native Installation mit systemd. Bei vorhandener Docker-Umgebung genügt das gleiche Archiv für den [Betrieb mit zwei Containern](docker/README.md). Die beiden Varianten verwenden dieselben Ports. Nur eine davon starten.
+
 ## Installationspaket auswählen
 
 Mit `dpkg --print-architecture` die Architektur von Raspberry Pi OS prüfen. Die Pakete sind für Raspberry Pi OS ab Bookworm mit systemd vorgesehen.
@@ -56,9 +58,15 @@ Es gibt bis zu 32 gleichzeitige HTTP-Verbindungen, davon bis zu zwölf Ereigniss
 Im Git-Checkout oder im entpackten Quellarchiv aus `pi/` ausführen. Für beide statischen ARM-Pakete werden unter Linux Rust stable mit rustup, Zig 0.14.1, Node.js 24 mit npm und Python 3.10 oder neuer benötigt. Die Webanwendung verwendet Komponenten aus `apps/web` und `packages/contracts`.
 
 ```sh
-./build-release.sh
+./build-release.sh arm64
 (cd release && sha256sum -c SHA256SUMS)
 ```
+
+Ohne Argument oder mit `all` baut das Skript ARM64 und ARMv7 nacheinander. Mit `armv7` entsteht nur das 32-Bit-Paket. `amd64` baut ein separates Paket zum Testen auf einem x86-64-Rechner. Für dieses Ziel ist der Containerbetrieb vorgesehen. `GROWBOSS_RELEASE_DIR` legt den Ausgabeordner fest. Die Prüfsummendatei bezieht sich jeweils auf den letzten Lauf. Der CI-Job stellt die beiden Pi-Archive und ihre Prüfsummen unter `growboss-pi` bereit.
+
+Standardmäßig laufen ein Cargo-Job und ein CPU-Thread für esbuild. `CARGO_BUILD_JOBS=2 ./build-release.sh` nutzt mehr Parallelität. `GOMAXPROCS` und `GOMEMLIMIT` steuern esbuild separat. Die 128 MiB für Go sind ein Zielwert für die Speicherbereinigung. Bei knappen Ressourcen kann `CARGO_PROFILE_RELEASE_LTO=off` den Linker entlasten. Das Ergebnis kann größer werden. Für kleine Pis empfiehlt sich der Build auf einem Entwicklungsrechner.
+
+Der Build prüft Eingaben und Ausgaben per SHA-256. Bei unveränderten Quellen bleiben Node-Module und Dashboard erhalten. Mit `./build-release.sh --clean-web arm64` lässt sich ein vollständiger Web-Build erzwingen. Cargo verwendet seinen eigenen Abhängigkeitscache.
 
 Zum lokalen Ausprobieren auf einem Linux-Rechner reichen Rust, ein C-Compiler für SQLite und Node.js mit npm. Ohne `MQTT_PASSWORD` bleiben MQTT und Aktoren aus. Der Entwicklungsserver ist unter `http://127.0.0.1:3000` erreichbar und legt `growboss.sqlite` im Arbeitsverzeichnis an.
 
@@ -74,6 +82,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 python3 -B -m unittest discover -s migration
+python3 -B -m unittest discover -s tests
 python3 -B deploy/test_deploy.py -v
 ```
 

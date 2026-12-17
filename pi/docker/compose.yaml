@@ -1,0 +1,80 @@
+name: growboss-pi
+
+x-service: &service
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: local
+    options:
+      max-size: 4m
+      max-file: '2'
+
+services:
+  controller:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    depends_on:
+      mqtt:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    environment:
+      MQTT_URL: mqtt://mqtt:1883
+      MQTT_USERNAME: growboss
+      MQTT_PASSWORD: ${PI_MQTT_PASSWORD:?Run python3 init-env.py}
+      NODE_MQTT_HOST: 192.168.50.1
+      FIRMWARE_BUILDER_URL: http://builder:3012
+      FIRMWARE_BUILDER_TOKEN: ${PI_BUILDER_TOKEN:?Run python3 init-env.py}
+    ports:
+      - '127.0.0.1:13000:3000'
+    volumes:
+      - database:/data
+      - node-credentials:/nodes
+
+  mqtt:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/mosquitto.Dockerfile
+    environment:
+      MQTT_USERNAME: growboss
+      MQTT_PASSWORD: ${PI_MQTT_PASSWORD:?Run python3 init-env.py}
+      MQTT_MANAGED_ONLY: '1'
+    tmpfs:
+      - /mosquitto/generated:size=1m,mode=0700
+    volumes:
+      - node-credentials:/mosquitto/managed-nodes
+      - broker:/mosquitto/data
+    ports:
+      - '127.0.0.1:11883:1883'
+    healthcheck:
+      test: [CMD, /usr/local/bin/broker-healthcheck]
+      interval: 30s
+      start_period: 10s
+      start_interval: 2s
+      timeout: 5s
+      retries: 5
+
+  builder:
+    <<: *service
+    profiles: [firmware]
+    restart: 'no'
+    build:
+      context: ..
+      dockerfile: tools/firmware-builder/Dockerfile
+    init: true
+    environment:
+      FIRMWARE_BUILDER_TOKEN: ${PI_BUILDER_TOKEN:?Run python3 init-env.py}
+      BUILDER_JOBS: ${BUILDER_JOBS:-1}
+    volumes:
+      - firmware:/data
+
+volumes:
+  database:
+  node-credentials:
+  broker:
+  firmware:

@@ -1,8 +1,13 @@
 import { build } from 'esbuild';
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { cp, mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { createGzip } from 'node:zlib';
 
+// esbuild runs a Go subprocess. Keep its GC target independent of host RAM.
+process.env.GOMAXPROCS ??= '1';
+process.env.GOMEMLIMIT ??= '128MiB';
 const source = resolve('../../apps/web/src');
 const { dependencies } = JSON.parse(await readFile('package.json', 'utf8'));
 
@@ -47,6 +52,9 @@ await build({
 await cp('../../apps/web/public/plants', 'dist/plants', { recursive: true });
 await cp('index.html', 'dist/index.html');
 for (const name of ['app.js', 'app.css']) {
-  const bytes = await readFile('dist/' + name);
-  await writeFile('dist/' + name + '.gz', gzipSync(bytes, { level: 9 }));
+  await pipeline(
+    createReadStream('dist/' + name),
+    createGzip({ level: 9 }),
+    createWriteStream('dist/' + name + '.gz'),
+  );
 }

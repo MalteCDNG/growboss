@@ -289,6 +289,12 @@ fn test_app() -> App {
 }
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    if let Some(flag) = env::args_os().nth(1) {
+        if flag != "--healthcheck" {
+            return Err("Usage: growboss-pi [--healthcheck]".into());
+        }
+        return http::probe();
+    }
     // Serve HTTP and MQTT on one event loop. Only blocking file reads and
     // hostname resolution need auxiliary threads.
     tokio::runtime::Builder::new_current_thread()
@@ -299,6 +305,11 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    // As PID 1 in a scratch container the default SIGTERM action is ignored.
+    // Return through the runtime so remaining tasks and SQLite are dropped.
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
     let config = Config::load()?;
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     let file = env::var_os("GROWBOSS_DB").unwrap_or_else(|| "growboss.sqlite".into());
@@ -324,7 +335,11 @@ async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         }
     });
     eprintln!("Growboss Pi http://{}", listener.local_addr()?);
-    http::serve(listener, app).await?;
+    tokio::select! {
+        result = http::serve(listener, app) => result?,
+        _ = terminate.recv() => {},
+        _ = interrupt.recv() => {},
+    }
     Ok(())
 }
 

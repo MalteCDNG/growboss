@@ -1,16 +1,21 @@
 import copy
 import contextlib
+import hashlib
 import http.client
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
 import uuid
+import zipfile
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
-from server import BuildPendingError, BuildStore, ValidationError, c_string, configuration_header, make_handler, validate_request
+from server import (BuildPendingError, BuildStore, ValidationError, c_string, compile_firmware,
+                    compiler_environment, configuration_header, make_handler, validate_request)
 
 
 def request(board="esp32"):
@@ -98,6 +103,63 @@ class ValidationTests(unittest.TestCase):
                 validate_request(value)
 
 
+class CompilerTests(unittest.TestCase):
+    def test_ninja_and_nested_bootloader_limits_and_no_secrets_in_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real = Path(directory) / "ninja"
+            real.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            real.chmod(0o700)
+            for jobs in (None, "2", "8"):
+                with patch.dict(os.environ, PATH=directory, FIRMWARE_BUILDER_TOKEN="t" * 32,
+                                IDF_CCACHE_ENABLE="1", CCACHE_DISABLE="0"):
+                    if jobs is None:
+                        os.environ.pop("BUILDER_JOBS", None)
+                    else:
+                        os.environ["BUILDER_JOBS"] = jobs
+                    env = compiler_environment()
+                    self.assertNotIn("FIRMWARE_BUILDER_TOKEN", env)
+                    self.assertEqual(env["CMAKE_BUILD_PARALLEL_LEVEL"], jobs or "1")
+                    self.assertEqual(env["CCACHE_DISABLE"], "1")
+                    self.assertEqual(env["IDF_CCACHE_ENABLE"], "0")
+                    args = subprocess.check_output(["ninja", "-C", "folder name", "all"], env=env, text=True)
+                    self.assertEqual(args.splitlines(), ["-j", jobs or "1", "-C", "folder name", "all"])
+        for jobs in ("0", "9", "2 -v", "-1", ""):
+            with patch.dict(os.environ, BUILDER_JOBS=jobs), self.assertRaises(ValueError):
+                compiler_environment()
+
+    def test_single_build_streams_matching_binary_and_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            (source / "main").mkdir(parents=True)
+            artifact = root / "test.zip"
+            value = request("esp32s3")
+            data = bytes(range(256)) * 1024 + b"last chunk"
+
+            def fixture(command, project):
+                self.assertEqual(command, ["idf.py", "-G", "Ninja", "-D", "IDF_TARGET=esp32s3",
+                                           "-D", "COMPONENTS=main", "merge-bin", "-o", "firmware.bin", "-f", "raw"])
+                header = project / "main" / "generated_config.h"
+                self.assertEqual(header.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(header.read_text(), configuration_header(value))
+                (project / "build").mkdir()
+                (project / "build" / "firmware.bin").write_bytes(data)
+
+            with patch("server.compile_command", side_effect=fixture) as build, \
+                    patch.object(Path, "read_bytes", side_effect=AssertionError("unbounded read")):
+                compile_firmware(value, artifact, source)
+            build.assert_called_once()
+            self.assertFalse(build.call_args.args[1].exists())
+            self.assertEqual(artifact.stat().st_mode & 0o777, 0o600)
+            with zipfile.ZipFile(artifact) as output:
+                self.assertEqual(set(output.namelist()), {"manifest.json", "firmware.bin", "FLASHEN.md"})
+                self.assertEqual(output.read("firmware.bin"), data)
+                manifest = json.loads(output.read("manifest.json"))
+                self.assertEqual(manifest["sha256"], hashlib.sha256(data).hexdigest())
+                for key in ("wifi", "mqtt"):
+                    self.assertNotIn(value[key]["password"].encode(), output.read("manifest.json"))
+
+
 class StoreTests(unittest.TestCase):
     def test_worker_serializes_builds_and_returns_only_generic_errors(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -125,6 +187,7 @@ class StoreTests(unittest.TestCase):
                     store.delete(identifier)
             release.set()
             store.queue.join()
+            self.assertFalse(store.jobs)
             self.assertEqual(order, [first["id"], second["id"]])
             self.assertEqual(store.get(first["id"])["status"], "READY")
             failed = store.get(second["id"])
@@ -206,8 +269,11 @@ class StoreTests(unittest.TestCase):
             store.persist(store.jobs[ready["id"]])
             store.archive(ready["id"]).write_bytes(b"artifact")
             restarted = BuildStore(Path(directory), Path(directory), start_worker=False)
+            self.assertFalse(restarted.jobs)
             self.assertEqual(restarted.get(value["id"])["status"], "FAILED")
             self.assertEqual(restarted.get(ready["id"])["status"], "READY")
+            self.assertEqual(restarted.submit(ready)["status"], "READY")
+            self.assertTrue(restarted.queue.empty())
             self.assertEqual(restarted.archive(ready["id"]).read_bytes(), b"artifact")
             self.assertEqual((Path(directory) / f"{value['id']}.json").stat().st_mode & 0o777, 0o600)
 

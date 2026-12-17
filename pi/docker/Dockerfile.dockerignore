@@ -1,0 +1,9 @@
+**
+!growboss-pi
+!web/dist/index.html
+!web/dist/app.js
+!web/dist/app.css
+!web/dist/app.js.gz
+!web/dist/app.css.gz
+!web/dist/plants/*.webp
+!docker/data/.keep

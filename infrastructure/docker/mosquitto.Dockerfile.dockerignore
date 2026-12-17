@@ -1,0 +1,4 @@
+**
+!infrastructure/mosquitto/mosquitto.conf
+!infrastructure/mosquitto/entrypoint.sh
+!infrastructure/mosquitto/healthcheck.sh

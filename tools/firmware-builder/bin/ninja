@@ -1,0 +1,4 @@
+#!/bin/sh
+# idf.py invokes Ninja directly. CMAKE_BUILD_PARALLEL_LEVEL alone has no effect there.
+set -eu
+exec "${GROWBOSS_NINJA:?}" -j "${BUILDER_JOBS:?}" "$@"

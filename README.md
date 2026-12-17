@@ -6,7 +6,9 @@ Growboss ist ein lokal betreibbarer IoT-Controller für Pflanzen. Ein Raspberry 
 
 Der [native Controller in Rust](pi/README.md) verbindet API, MQTT, Steuerung und SQLite in einem Prozess. Der Pi liefert das Dashboard als statische Dateien aus. Für den normalen Betrieb genügen der Controller und Mosquitto. Es gibt [Installationsanweisungen](pi/deploy/README.md) für ARM64 und ARMv7 und einen [Import aus PostgreSQL](pi/migration/README.md). Nur eine Steuerung gleichzeitig mit den Nodes verbinden.
 
-Die folgenden Abschnitte beschreiben den bisherigen Docker-Stack.
+Für die [schlanke Docker-Variante](pi/docker/README.md) dasselbe Release entpacken. Zwei Container liefern Dashboard, API, SQLite und MQTT. Neue Firmware wird nur bei Bedarf gebaut. Im Quellcheckout erzeugt `make pi-release PI_ARCH=arm64` ein einzelnes Paket, `make pi-release` beide Pi-Pakete. GitHub Actions stellt die Archive mit Prüfsummen als Artefakt `growboss-pi` bereit.
+
+Die folgenden Abschnitte beschreiben den bisherigen Docker-Stack mit PostgreSQL.
 
 ## Docker-Installation auf dem Raspberry Pi
 
@@ -21,6 +23,10 @@ sudo ./install.sh --with-simulator
 Das Skript prüft den Host, installiert bei Bedarf Docker und Compose, erzeugt private Zugangsdaten und startet den Stack mit Healthchecks. Schließe den Pi per Ethernet an. Im Heimnetz erreichst du das Dashboard unter `http://<Ethernet-IP-des-Pi>:3000` und Grafana unter `http://<Ethernet-IP-des-Pi>:3002`. Öffne im Dashboard **Nodes → Node hinzufügen → Raspberry-Pi-Hotspot** und starte den Hotspot. Die ESP32 verbinden sich darüber mit dem MQTT-Broker unter `192.168.50.1:1883`. Hinweise zu Schnittstellennamen und bestehenden Installationen stehen in der [Pi-Anleitung](docs/deployment/raspberry-pi.md).
 
 ## Schnellstart mit Docker
+
+Für den Kernbetrieb des bisherigen Stacks nach dem Einrichten der `.env` genügt `make up-core`. Dadurch starten Web, API, MQTT und Datenbank. Bereits laufende Zusatzdienste bleiben unverändert. `make up` startet zusätzlich Monitoring und den Firmware-Builder. Die Dockerfiles verwenden BuildKit-Caches und eigene Dateilisten je Dienst. Änderungen an Anwendungsdateien verwenden die Installation der gesperrten Abhängigkeiten erneut.
+
+Bei wenig RAM begrenzt `COMPOSE_PARALLEL_LIMIT=1` die Parallelität von Compose. Der Pi-Installer setzt dies standardmäßig. Im Pi-Stack baut Next.js mit einem Worker, auf anderen Hosts mit zwei. `GROWBOSS_WEB_BUILD_JOBS` passt die Anzahl an. Für den ESP-IDF-Compiler gilt separat `BUILDER_JOBS=1`. Jeder Container rotiert seine lokalen Logs mit zwei Dateien von je 4 MiB.
 
 Voraussetzungen: Docker Engine/Desktop mit Compose v2, ein 64-Bit-System (`linux/arm64` oder `linux/amd64`), Git. Auf dem Raspberry Pi sind 4 GB RAM oder mehr und eine SSD empfehlenswert. Die erste Installation benötigt Internet für Images und npm-Pakete.
 

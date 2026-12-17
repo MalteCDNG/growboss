@@ -174,8 +174,27 @@ def configuration_header(request: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def compiler_environment() -> dict[str, str]:
+    jobs = os.environ.get("BUILDER_JOBS", "1")
+    if not re.fullmatch(r"[1-8]", jobs):
+        raise ValueError("BUILDER_JOBS muss zwischen 1 und 8 liegen.")
+    wrapper = Path(__file__).resolve().parent / "bin" / "ninja"
+    ninja = shutil.which("ninja")
+    if not ninja or Path(ninja).resolve() == wrapper or not os.access(wrapper, os.X_OK):
+        raise ValueError("Ninja oder die Begrenzung der Build-Parallelität fehlt.")
+    # Keep secrets out of child processes and caches. CMake also builds the
+    # bootloader as a separate subproject, which inherits this environment.
+    env = os.environ.copy()
+    env.pop("FIRMWARE_BUILDER_TOKEN", None)
+    env.update(PATH=f"{wrapper.parent}{os.pathsep}{env.get('PATH', os.defpath)}",
+               GROWBOSS_NINJA=str(Path(ninja).absolute()), BUILDER_JOBS=jobs,
+               CMAKE_BUILD_PARALLEL_LEVEL=jobs, IDF_CCACHE_ENABLE="0", CCACHE_DISABLE="1")
+    return env
+
+
 def compile_command(command: list[str], directory: Path) -> None:
-    process = subprocess.Popen(command, cwd=directory, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    process = subprocess.Popen(command, cwd=directory, env=compiler_environment(),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         result = process.wait(timeout=1800)
     except subprocess.TimeoutExpired:
@@ -193,15 +212,16 @@ def compile_firmware(request: dict, archive: Path, source: Path) -> None:
         header = project / "main" / "generated_config.h"
         header.write_text(configuration_header(request))
         header.chmod(0o600)
-        compile_command(["idf.py", "-D", f"IDF_TARGET={request['board']}", "build"], project)
-        compile_command(["idf.py", "merge-bin", "-o", "firmware.bin", "-f", "raw"], project)
+        # ESP-IDF 5.5.1 merge-bin already depends on the full build. Start at
+        # main and follow its declared dependencies instead of compiling every SDK component.
+        compile_command(["idf.py", "-G", "Ninja", "-D", f"IDF_TARGET={request['board']}",
+                         "-D", "COMPONENTS=main", "merge-bin", "-o", "firmware.bin", "-f", "raw"], project)
         binary = project / "build" / "firmware.bin"
         require(binary.is_file() and binary.stat().st_size > 65536)
-        digest = hashlib.sha256(binary.read_bytes()).hexdigest()
         manifest = {
             "id": request["id"], "board": request["board"], "nodeKey": request["nodeKey"],
             "displayName": request["displayName"], "firmwareVersion": "growboss-espidf-1.0.1",
-            "espIdfVersion": "5.5.1", "file": "firmware.bin", "offset": 0, "sha256": digest,
+            "espIdfVersion": "5.5.1", "file": "firmware.bin", "offset": 0,
             "hardware": request["hardware"],
         }
         instructions = f"""# Growboss-Firmware flashen
@@ -232,8 +252,13 @@ des 24-Stunden-Budgets erneut bewässern. Der Builder flasht keine Hardware auto
 """
         temporary_archive = archive.with_suffix(".tmp")
         try:
-            with zipfile.ZipFile(temporary_archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
-                output.write(binary, "firmware.bin")
+            with zipfile.ZipFile(temporary_archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as output:
+                digest = hashlib.sha256()
+                with binary.open("rb") as source_file, output.open("firmware.bin", "w") as firmware:
+                    while chunk := source_file.read(65536):
+                        digest.update(chunk)
+                        firmware.write(chunk)
+                manifest["sha256"] = digest.hexdigest()
                 output.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
                 output.writestr("FLASHEN.md", instructions)
             temporary_archive.chmod(0o600)
@@ -250,27 +275,43 @@ class BuildStore:
         directory.mkdir(parents=True, exist_ok=True)
         directory.chmod(0o700)
         self.lock = threading.Lock()
+        # Keep active jobs in memory. Terminal states can be read by UUID
+        # directly from the existing private status files, even after restart.
         self.jobs: dict[str, dict] = {}
         self.queue: queue.Queue = queue.Queue(maxsize=16)
-        for path in directory.glob("*.json"):
-            try:
-                state = json.loads(path.read_text())
-                build_id(state["id"])
-                require(path.name == f"{state['id']}.json" and state["status"] in {"QUEUED", "BUILDING", "READY", "FAILED"})
-                if state["status"] in {"QUEUED", "BUILDING"}:
-                    state.update(status="FAILED", errorMessage=BUILD_INTERRUPTED)
-                    self.persist(state)
-                if state["status"] == "READY" and not self.archive(state["id"]).is_file():
-                    state.update(status="FAILED", errorMessage=BUILD_FAILED)
-                    self.persist(state)
-                self.jobs[state["id"]] = state
-            except (OSError, ValueError, KeyError, TypeError):
-                continue
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".json"):
+                    continue
+                try:
+                    state = self.lookup(entry.name[:-5])
+                    if not state:
+                        continue
+                    if state["status"] in {"QUEUED", "BUILDING"}:
+                        state.update(status="FAILED", errorMessage=BUILD_INTERRUPTED)
+                        self.persist(state)
+                    if state["status"] == "READY" and not self.archive(state["id"]).is_file():
+                        state.update(status="FAILED", errorMessage=BUILD_FAILED)
+                        self.persist(state)
+                except (OSError, ValueError):
+                    continue
         if start_worker:
             threading.Thread(target=self.work, daemon=True, name="idf-compiler").start()
 
     def archive(self, identifier: str) -> Path:
         return self.directory / f"{build_id(identifier)}.zip"
+
+    def lookup(self, identifier: str) -> dict | None:
+        if identifier in self.jobs:
+            return self.jobs[identifier]
+        path = self.directory / f"{build_id(identifier)}.json"
+        try:
+            state = json.loads(path.read_text())
+            require(state["id"] == identifier and state["status"] in {"QUEUED", "BUILDING", "READY", "FAILED"})
+            require(state["errorMessage"] is None or isinstance(state["errorMessage"], str))
+            return state
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            return None
 
     def persist(self, state: dict) -> None:
         path = self.directory / f"{state['id']}.json"
@@ -288,7 +329,7 @@ class BuildStore:
 
     def submit(self, request: dict) -> dict:
         with self.lock:
-            existing = self.jobs.get(request["id"])
+            existing = self.lookup(request["id"])
             if existing:
                 return self.public(existing)
             if self.queue.full():
@@ -302,13 +343,13 @@ class BuildStore:
 
     def get(self, identifier: str) -> dict | None:
         with self.lock:
-            state = self.jobs.get(identifier)
+            state = self.lookup(identifier)
             return self.public(state) if state else None
 
     def delete(self, identifier: str) -> None:
         identifier = build_id(identifier)
         with self.lock:
-            state = self.jobs.get(identifier)
+            state = self.lookup(identifier)
             if state and state["status"] in {"QUEUED", "BUILDING"}:
                 raise BuildPendingError
             # Keep the in-memory state until all removals succeed so an I/O failure
@@ -341,6 +382,8 @@ class BuildStore:
                     self.persist(self.jobs[identifier])
                 except OSError:
                     self.jobs[identifier].update(status="FAILED", errorMessage=BUILD_FAILED)
+                else:
+                    self.jobs.pop(identifier)
             self.queue.task_done()
 
 
@@ -462,6 +505,10 @@ if __name__ == "__main__":
     bearer = os.environ.get("FIRMWARE_BUILDER_TOKEN", "")
     if len(bearer) < 32:
         raise SystemExit("FIRMWARE_BUILDER_TOKEN muss mindestens 32 Zeichen enthalten.")
+    try:
+        compiler_environment()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     store = BuildStore(Path(os.environ.get("BUILDER_DATA", "/data")), Path(os.environ.get("FIRMWARE_SOURCE", "/opt/growboss/firmware")))
     server = ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("BUILDER_PORT", "3012"))), make_handler(store, bearer))
     server.daemon_threads = True

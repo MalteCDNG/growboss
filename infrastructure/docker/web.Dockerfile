@@ -1,12 +1,27 @@
+# syntax=docker/dockerfile:1
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN npm install --global pnpm@11.19.0
-COPY . .
-RUN pnpm install --frozen-lockfile
-RUN pnpm --filter @growboss/contracts build && pnpm --filter @growboss/config build
-RUN pnpm --filter @growboss/web build
+RUN --mount=type=cache,target=/root/.npm \
+    npm install --global --no-fund --no-audit pnpm@11.19.0
+ENV CI=true
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/contracts/package.json packages/contracts/
+COPY apps/web/package.json apps/web/
+RUN --mount=type=cache,id=growboss-pnpm-v11,target=/pnpm/store,sharing=locked \
+    --mount=type=cache,target=/root/.cache/pnpm \
+    pnpm --filter @growboss/web... install --ignore-scripts --frozen-lockfile \
+      --store-dir=/pnpm/store --child-concurrency=1
+COPY packages/tsconfig/base.json packages/tsconfig/
+COPY packages/contracts packages/contracts/
+RUN ./apps/web/node_modules/.bin/tsc -p packages/contracts --sourceMap false
+COPY apps/web/next-env.d.ts apps/web/next.config.ts apps/web/tsconfig.json apps/web/
+COPY apps/web/src apps/web/src/
+COPY apps/web/public apps/web/public/
+# Limit both Turbopack's Rayon threads and Next's static page workers.
+ARG GROWBOSS_WEB_BUILD_JOBS=2
+ENV NEXT_TELEMETRY_DISABLED=1 RAYON_NUM_THREADS=${GROWBOSS_WEB_BUILD_JOBS}
+RUN --mount=type=cache,id=growboss-next,target=/app/apps/web/.next/cache,sharing=locked \
+    pnpm --filter @growboss/web build
 
 FROM node:24-bookworm-slim AS runtime
 WORKDIR /app
