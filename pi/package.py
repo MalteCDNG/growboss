@@ -3,13 +3,25 @@ from hashlib import sha256
 from pathlib import Path
 import gzip
 import os
-import subprocess
 import tarfile
 
 base = Path(__file__).resolve().parent
 release = base / 'release'
 target = Path(os.environ.get('CARGO_TARGET_DIR', base / 'target'))
 targets = {'arm64': 'aarch64-unknown-linux-musl', 'armv7': 'armv7-unknown-linux-musleabihf'}
+# Keep source archives buildable without .git. Never collect generated ESP-IDF
+# output, local firmware configuration or untracked helpers from the checkout.
+originals = [
+    'firmware/CMakeLists.txt', 'firmware/README.md', 'firmware/sdkconfig.defaults',
+    'firmware/main/CMakeLists.txt', 'firmware/main/growboss.c', 'firmware/main/protocol.c',
+    'firmware/main/protocol.h', 'firmware/main/safety.c', 'firmware/main/safety.h',
+    'firmware/tests/protocol_test.c', 'firmware/tests/safety_test.c',
+    'tools/firmware-builder/Dockerfile', 'tools/firmware-builder/README.md',
+    'tools/firmware-builder/patch_sdk.py', 'tools/firmware-builder/server.py',
+    'tools/firmware-builder/smoke_compile.py', 'tools/firmware-builder/test_builder.py',
+    'tools/firmware-builder/test_components.py',
+    'tools/raspi-agent/agent.py', 'tools/raspi-agent/install_ingress.py',
+]
 
 
 def include(archive, file, name):
@@ -31,25 +43,22 @@ def package(abi, triple):
              'web/dist/app.css', 'web/dist/app.css.gz']
     for name in ['tomato', 'basil', 'chili', 'plant']:
         paths.append(f'web/dist/plants/{name}.webp')
-    for folder, pattern in [('deploy', '*.py'), ('deploy/units', '*.service'),
-                            ('deploy/units', '*.socket'), ('deploy/units', '*.path')]:
-        paths.extend(str(p.relative_to(base)) for p in sorted((base / folder).glob(pattern)))
+    paths.extend(['deploy/credentials.py', 'deploy/host_request.py', 'deploy/ingress.py',
+                  'deploy/test_deploy.py'])
+    for unit in ['credentials.service', 'host.socket', 'host@.service', 'mqtt.service',
+                 'nodes.path', 'nodes.service']:
+        paths.append('deploy/units/growboss-pi-' + unit)
+    paths.append('deploy/units/growboss-pi.service')
     paths.extend(['deploy/README.md', 'deploy/mosquitto.conf', 'deploy/install.sh',
                   'migration/README.md', 'migration/export.sql', 'migration/migrate.py',
                   'migration/test_migrate.py'])
-    originals = subprocess.check_output(['git', 'ls-files', 'firmware', 'tools/firmware-builder',
-        'tools/raspi-agent/agent.py', 'tools/raspi-agent/install_ingress.py'], cwd=base.parent, text=True)
-    for required in ['tools/raspi-agent/agent.py', 'tools/raspi-agent/install_ingress.py',
-                     'tools/firmware-builder/Dockerfile']:
-        if required not in originals.splitlines():
-            raise ValueError('Run the build inside the Growboss repository')
     with filename.open('wb') as file, gzip.GzipFile(filename='', fileobj=file, mode='wb', mtime=0) as zipped:
         with tarfile.open(fileobj=zipped, mode='w|') as archive:
             include(archive, binary, 'growboss-pi')
             include(archive, base.parent / 'apps/api/prisma/schema.prisma', 'migration/schema.prisma')
             for path in paths:
                 include(archive, base / path, path)
-            for path in originals.splitlines():
+            for path in originals:
                 include(archive, base.parent / path, path)
     checksum = sha256()
     with filename.open('rb') as file:

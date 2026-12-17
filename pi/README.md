@@ -53,7 +53,7 @@ Es gibt bis zu 32 gleichzeitige HTTP-Verbindungen, davon bis zu zwölf Ereigniss
 
 ## Aus dem Quellcode bauen
 
-Im Git-Checkout aus `pi/` ausführen. Für beide statischen ARM-Pakete werden unter Linux Rust stable mit rustup, Zig 0.14.1, Node.js 24 mit npm, Python 3.10 oder neuer und Git benötigt. Die Webanwendung verwendet Komponenten aus `apps/web` und `packages/contracts`.
+Im Git-Checkout oder im entpackten Quellarchiv aus `pi/` ausführen. Für beide statischen ARM-Pakete werden unter Linux Rust stable mit rustup, Zig 0.14.1, Node.js 24 mit npm und Python 3.10 oder neuer benötigt. Die Webanwendung verwendet Komponenten aus `apps/web` und `packages/contracts`.
 
 ```sh
 ./build-release.sh
